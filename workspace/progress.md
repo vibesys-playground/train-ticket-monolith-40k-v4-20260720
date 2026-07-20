@@ -1353,3 +1353,26 @@ Correctness passed with ./accuracy_checker/run.sh: valid=true, 151 checks, all r
 ### Feedback
 
 
+## Round 9 — Framework accuracy gate (attempt 1)
+- **verdict**: pass
+- **command**: `./accuracy_checker/run.sh`
+
+### Output
+{
+  "valid": true,
+  "checks": 249,
+  "random_cases": 4,
+  "namespace_hash": "2974ffe0425649776c06a5671479d27cd5944f4edc578b79b3a8421eabe35240",
+  "properties": {
+    "exact_seed_catalog": true,
+    "strict_entity_schemas": true,
+    "read_your_write": true,
+    "updates_visible": true,
+    "deletes_visible": true,
+    "cross_entity_graph": true,
+    "crash_recovery": true,
+    "persistent_http": true
+  },
+  "seed_sha256": "e74c1c26c599ea2fc50f9f9b4b7364ffd7c22e8106690528ed9454eebe01604c"
+}
+
