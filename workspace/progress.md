@@ -62,3 +62,10 @@ Reviewed the implementation as-is and did not modify source files. The candidate
 ### Feedback
 
 
+## Round 1 — Framework accuracy gate (attempt 2)
+- **verdict**: fail
+- **command**: `./accuracy_checker/run.sh`
+
+### Output
+Evaluator-owned files were modified: _evaluator/microservice/round2-benchmark-initial.json, _evaluator/microservice/round2-requests-initial.ndjson
+
