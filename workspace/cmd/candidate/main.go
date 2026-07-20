@@ -130,19 +130,25 @@ type store struct {
 	logMu sync.Mutex
 
 	configs           map[string]configEntity
+	configBodies      map[string][]byte
 	configOrder       []string
 	stations          map[string]stationEntity
+	stationBodies     map[string][]byte
 	stationOrder      []string
 	stationByName     map[string]string
 	trains            map[string]trainEntity
+	trainBodies       map[string][]byte
 	trainOrder        []string
 	routes            map[string]routeEntity
+	routeBodies       map[string][]byte
 	routeOrder        []string
 	routeByPair       map[string][]string
 	prices            map[string]priceEntity
+	priceBodies       map[string][]byte
 	priceOrder        []string
 	priceByRouteTrain map[string]string
 	trips             map[string]tripEntity
+	tripBodies        map[string][]byte
 	tripOrder         []string
 
 	configList  listCache
@@ -196,14 +202,20 @@ func openStore(dataDir string) (*store, error) {
 func newSeededStore() *store {
 	st := &store{
 		configs:           map[string]configEntity{},
+		configBodies:      map[string][]byte{},
 		stations:          map[string]stationEntity{},
+		stationBodies:     map[string][]byte{},
 		stationByName:     map[string]string{},
 		trains:            map[string]trainEntity{},
+		trainBodies:       map[string][]byte{},
 		routes:            map[string]routeEntity{},
+		routeBodies:       map[string][]byte{},
 		routeByPair:       map[string][]string{},
 		prices:            map[string]priceEntity{},
+		priceBodies:       map[string][]byte{},
 		priceByRouteTrain: map[string]string{},
 		trips:             map[string]tripEntity{},
+		tripBodies:        map[string][]byte{},
 	}
 	var seed seedCatalog
 	if err := json.Unmarshal([]byte(seedCatalogJSON), &seed); err != nil {
@@ -305,21 +317,29 @@ func (st *store) handleConfig(w http.ResponseWriter, r *http.Request, path strin
 			if !decodeBody(w, r, &item) {
 				return
 			}
-			if err := st.mutate("config", item.Name, item, func() { st.upsertConfig(item) }); err != nil {
+			body, err := st.mutate("config", item.Name, item, func() []byte {
+				st.upsertConfig(item)
+				return st.configBodies[item.Name]
+			})
+			if err != nil {
 				writeError(w, err)
 				return
 			}
-			writeJSON(w, http.StatusCreated, 1, "Success", item)
+			writeCachedJSON(w, http.StatusCreated, body)
 		case http.MethodPut:
 			var item configEntity
 			if !decodeBody(w, r, &item) {
 				return
 			}
-			if err := st.mutate("config", item.Name, item, func() { st.upsertConfig(item) }); err != nil {
+			body, err := st.mutate("config", item.Name, item, func() []byte {
+				st.upsertConfig(item)
+				return st.configBodies[item.Name]
+			})
+			if err != nil {
 				writeError(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
+			writeCachedJSON(w, http.StatusOK, body)
 		default:
 			methodNotAllowed(w, "GET, POST, PUT")
 		}
@@ -330,13 +350,13 @@ func (st *store) handleConfig(w http.ResponseWriter, r *http.Request, path strin
 		switch r.Method {
 		case http.MethodGet:
 			st.mu.RLock()
-			item, ok := st.configs[name]
+			body, ok := st.configBodies[name]
 			st.mu.RUnlock()
 			if !ok {
 				writeJSON(w, http.StatusOK, 0, "Not Found", nil)
 				return
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
+			writeCachedJSON(w, http.StatusOK, body)
 		case http.MethodDelete:
 			if err := st.mutateDelete("config", name, func() { st.deleteConfig(name) }); err != nil {
 				writeError(w, err)
@@ -365,21 +385,29 @@ func (st *store) handleStation(w http.ResponseWriter, r *http.Request, path stri
 			if !decodeBody(w, r, &item) {
 				return
 			}
-			if err := st.mutate("station", item.ID, item, func() { st.upsertStation(item) }); err != nil {
+			body, err := st.mutate("station", item.ID, item, func() []byte {
+				st.upsertStation(item)
+				return st.stationBodies[item.ID]
+			})
+			if err != nil {
 				writeError(w, err)
 				return
 			}
-			writeJSON(w, http.StatusCreated, 1, "Success", item)
+			writeCachedJSON(w, http.StatusCreated, body)
 		case http.MethodPut:
 			var item stationEntity
 			if !decodeBody(w, r, &item) {
 				return
 			}
-			if err := st.mutate("station", item.ID, item, func() { st.upsertStation(item) }); err != nil {
+			body, err := st.mutate("station", item.ID, item, func() []byte {
+				st.upsertStation(item)
+				return st.stationBodies[item.ID]
+			})
+			if err != nil {
 				writeError(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
+			writeCachedJSON(w, http.StatusOK, body)
 		case http.MethodDelete:
 			var item stationEntity
 			if !decodeBody(w, r, &item) {
@@ -436,11 +464,15 @@ func (st *store) handleTrain(w http.ResponseWriter, r *http.Request, path string
 			if !decodeBody(w, r, &item) {
 				return
 			}
-			if err := st.mutate("train", item.ID, item, func() { st.upsertTrain(item) }); err != nil {
+			body, err := st.mutate("train", item.ID, item, func() []byte {
+				st.upsertTrain(item)
+				return st.trainBodies[item.ID]
+			})
+			if err != nil {
 				writeError(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
+			writeCachedJSON(w, http.StatusOK, body)
 		default:
 			methodNotAllowed(w, "GET, POST, PUT")
 		}
@@ -451,13 +483,13 @@ func (st *store) handleTrain(w http.ResponseWriter, r *http.Request, path string
 		switch r.Method {
 		case http.MethodGet:
 			st.mu.RLock()
-			item, ok := st.trains[id]
+			body, ok := st.trainBodies[id]
 			st.mu.RUnlock()
 			if !ok {
 				writeJSON(w, http.StatusOK, 0, "Not Found", nil)
 				return
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
+			writeCachedJSON(w, http.StatusOK, body)
 		case http.MethodDelete:
 			if err := st.mutateDelete("train", id, func() { st.deleteTrain(id) }); err != nil {
 				writeError(w, err)
@@ -491,11 +523,15 @@ func (st *store) handleRoute(w http.ResponseWriter, r *http.Request, path string
 				writeBadRequest(w, err)
 				return
 			}
-			if err := st.mutate("route", item.ID, item, func() { st.upsertRoute(item) }); err != nil {
+			body, err := st.mutate("route", item.ID, item, func() []byte {
+				st.upsertRoute(item)
+				return st.routeBodies[item.ID]
+			})
+			if err != nil {
 				writeError(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
+			writeCachedJSON(w, http.StatusOK, body)
 		default:
 			methodNotAllowed(w, "GET, POST")
 		}
@@ -506,13 +542,13 @@ func (st *store) handleRoute(w http.ResponseWriter, r *http.Request, path string
 		switch {
 		case r.Method == http.MethodGet && len(parts) == 1:
 			st.mu.RLock()
-			item, ok := st.routes[parts[0]]
+			body, ok := st.routeBodies[parts[0]]
 			st.mu.RUnlock()
 			if !ok {
 				writeJSON(w, http.StatusOK, 0, "Not Found", nil)
 				return
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
+			writeCachedJSON(w, http.StatusOK, body)
 		case r.Method == http.MethodDelete && len(parts) == 1:
 			id := parts[0]
 			if err := st.mutateDelete("route", id, func() { st.deleteRoute(id) }); err != nil {
@@ -554,21 +590,29 @@ func (st *store) handlePrice(w http.ResponseWriter, r *http.Request, path string
 			if !decodeBody(w, r, &item) {
 				return
 			}
-			if err := st.mutate("price", item.ID, item, func() { st.upsertPrice(item) }); err != nil {
+			body, err := st.mutate("price", item.ID, item, func() []byte {
+				st.upsertPrice(item)
+				return st.priceBodies[item.ID]
+			})
+			if err != nil {
 				writeError(w, err)
 				return
 			}
-			writeJSON(w, http.StatusCreated, 1, "Success", item)
+			writeCachedJSON(w, http.StatusCreated, body)
 		case http.MethodPut:
 			var item priceEntity
 			if !decodeBody(w, r, &item) {
 				return
 			}
-			if err := st.mutate("price", item.ID, item, func() { st.upsertPrice(item) }); err != nil {
+			body, err := st.mutate("price", item.ID, item, func() []byte {
+				st.upsertPrice(item)
+				return st.priceBodies[item.ID]
+			})
+			if err != nil {
 				writeError(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
+			writeCachedJSON(w, http.StatusOK, body)
 		case http.MethodDelete:
 			var item priceEntity
 			if !decodeBody(w, r, &item) {
@@ -596,13 +640,13 @@ func (st *store) handlePrice(w http.ResponseWriter, r *http.Request, path string
 		}
 		st.mu.RLock()
 		id, ok := st.priceByRouteTrain[priceIndexKey(parts[0], parts[1])]
-		item, itemOK := st.prices[id]
+		body, itemOK := st.priceBodies[id]
 		st.mu.RUnlock()
 		if !ok || !itemOK {
 			writeJSON(w, http.StatusOK, 0, "Not Found", nil)
 			return
 		}
-		writeJSON(w, http.StatusOK, 1, "Success", item)
+		writeCachedJSON(w, http.StatusOK, body)
 		return
 	}
 	http.NotFound(w, r)
@@ -622,21 +666,29 @@ func (st *store) handleTravel(w http.ResponseWriter, r *http.Request, path strin
 			if !ok {
 				return
 			}
-			if err := st.mutate("travel", tripKey(item.TripID), item, func() { st.upsertTrip(item) }); err != nil {
+			body, err := st.mutate("travel", tripKey(item.TripID), item, func() []byte {
+				st.upsertTrip(item)
+				return st.tripBodies[tripKey(item.TripID)]
+			})
+			if err != nil {
 				writeError(w, err)
 				return
 			}
-			writeJSON(w, http.StatusCreated, 1, "Success", item)
+			writeCachedJSON(w, http.StatusCreated, body)
 		case http.MethodPut:
 			item, ok := decodeTrip(w, r)
 			if !ok {
 				return
 			}
-			if err := st.mutate("travel", tripKey(item.TripID), item, func() { st.upsertTrip(item) }); err != nil {
+			body, err := st.mutate("travel", tripKey(item.TripID), item, func() []byte {
+				st.upsertTrip(item)
+				return st.tripBodies[tripKey(item.TripID)]
+			})
+			if err != nil {
 				writeError(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
+			writeCachedJSON(w, http.StatusOK, body)
 		default:
 			methodNotAllowed(w, "GET, POST, PUT")
 		}
@@ -647,13 +699,13 @@ func (st *store) handleTravel(w http.ResponseWriter, r *http.Request, path strin
 		switch r.Method {
 		case http.MethodGet:
 			st.mu.RLock()
-			item, ok := st.trips[key]
+			body, ok := st.tripBodies[key]
 			st.mu.RUnlock()
 			if !ok {
 				writeJSON(w, http.StatusOK, 0, "Not Found", nil)
 				return
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
+			writeCachedJSON(w, http.StatusOK, body)
 		case http.MethodDelete:
 			if err := st.mutateDelete("travel", key, func() { st.deleteTrip(key) }); err != nil {
 				writeError(w, err)
@@ -784,14 +836,14 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func (st *store) mutate(service, key string, value interface{}, apply func()) error {
+func (st *store) mutate(service, key string, value interface{}, apply func() []byte) ([]byte, error) {
 	data, err := json.Marshal(value)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	event, err := json.Marshal(persistRecord{Op: "upsert", Service: service, Key: key, Data: data})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	return st.persistThenApply(event, apply)
 }
@@ -801,20 +853,24 @@ func (st *store) mutateDelete(service, key string, apply func()) error {
 	if err != nil {
 		return err
 	}
-	return st.persistThenApply(event, apply)
+	_, err = st.persistThenApply(event, func() []byte {
+		apply()
+		return nil
+	})
+	return err
 }
 
-func (st *store) persistThenApply(event []byte, apply func()) error {
+func (st *store) persistThenApply(event []byte, apply func() []byte) ([]byte, error) {
 	st.logMu.Lock()
 	defer st.logMu.Unlock()
 
 	if err := st.appendDurable(event); err != nil {
-		return err
+		return nil, err
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	apply()
-	return nil
+	body := apply()
+	return body, nil
 }
 
 func (st *store) appendDurable(event []byte) error {
@@ -892,11 +948,13 @@ func (st *store) upsertConfig(item configEntity) {
 		st.configOrder = append(st.configOrder, item.Name)
 	}
 	st.configs[item.Name] = item
+	st.configBodies[item.Name] = encodeSuccessJSON(item)
 	st.configList.markDirty()
 }
 
 func (st *store) deleteConfig(name string) {
 	delete(st.configs, name)
+	delete(st.configBodies, name)
 	st.configOrder = removeKey(st.configOrder, name)
 	st.configList.markDirty()
 }
@@ -908,6 +966,7 @@ func (st *store) upsertStation(item stationEntity) {
 		st.stationOrder = append(st.stationOrder, item.ID)
 	}
 	st.stations[item.ID] = item
+	st.stationBodies[item.ID] = encodeSuccessJSON(item)
 	st.stationByName[item.Name] = item.ID
 	st.stationList.markDirty()
 }
@@ -917,6 +976,7 @@ func (st *store) deleteStation(id string) {
 		delete(st.stationByName, old.Name)
 	}
 	delete(st.stations, id)
+	delete(st.stationBodies, id)
 	st.stationOrder = removeKey(st.stationOrder, id)
 	st.stationList.markDirty()
 }
@@ -926,11 +986,13 @@ func (st *store) upsertTrain(item trainEntity) {
 		st.trainOrder = append(st.trainOrder, item.ID)
 	}
 	st.trains[item.ID] = item
+	st.trainBodies[item.ID] = encodeSuccessJSON(item)
 	st.trainList.markDirty()
 }
 
 func (st *store) deleteTrain(id string) {
 	delete(st.trains, id)
+	delete(st.trainBodies, id)
 	st.trainOrder = removeKey(st.trainOrder, id)
 	st.trainList.markDirty()
 }
@@ -941,6 +1003,7 @@ func (st *store) upsertRoute(item routeEntity) {
 		st.routeOrder = append(st.routeOrder, item.ID)
 	}
 	st.routes[item.ID] = item
+	st.routeBodies[item.ID] = encodeSuccessJSON(item)
 	newPair := routePairKey(item.StartStationID, item.TerminalStationID)
 	if exists {
 		oldPair := routePairKey(old.StartStationID, old.TerminalStationID)
@@ -955,6 +1018,7 @@ func (st *store) upsertRoute(item routeEntity) {
 func (st *store) deleteRoute(id string) {
 	old, ok := st.routes[id]
 	delete(st.routes, id)
+	delete(st.routeBodies, id)
 	st.routeOrder = removeKey(st.routeOrder, id)
 	if ok {
 		st.rebuildRoutePair(routePairKey(old.StartStationID, old.TerminalStationID))
@@ -969,6 +1033,7 @@ func (st *store) upsertPrice(item priceEntity) {
 		st.priceOrder = append(st.priceOrder, item.ID)
 	}
 	st.prices[item.ID] = item
+	st.priceBodies[item.ID] = encodeSuccessJSON(item)
 	st.priceByRouteTrain[priceIndexKey(item.RouteID, item.TrainType)] = item.ID
 	st.priceList.markDirty()
 }
@@ -987,6 +1052,7 @@ func (st *store) deletePriceByKey(key string) {
 	if old, ok := st.prices[key]; ok {
 		delete(st.priceByRouteTrain, priceIndexKey(old.RouteID, old.TrainType))
 		delete(st.prices, key)
+		delete(st.priceBodies, key)
 		st.priceOrder = removeKey(st.priceOrder, key)
 		st.priceList.markDirty()
 		return
@@ -1002,11 +1068,13 @@ func (st *store) upsertTrip(item tripEntity) {
 		st.tripOrder = append(st.tripOrder, key)
 	}
 	st.trips[key] = item
+	st.tripBodies[key] = encodeSuccessJSON(item)
 	st.tripList.markDirty()
 }
 
 func (st *store) deleteTrip(key string) {
 	delete(st.trips, key)
+	delete(st.tripBodies, key)
 	st.tripOrder = removeKey(st.tripOrder, key)
 	st.tripList.markDirty()
 }
