@@ -168,19 +168,29 @@ type store struct {
 	commitMu sync.Mutex
 
 	configs           map[string]configEntity
+	configBodies      map[string][]byte
 	configOrder       []string
 	stations          map[string]stationEntity
+	stationBodies     map[string][]byte
 	stationOrder      []string
 	stationByName     map[string]string
+	stationNameBodies map[string][]byte
+	stationIDBodies   map[string][]byte
 	trains            map[string]trainEntity
+	trainBodies       map[string][]byte
 	trainOrder        []string
 	routes            map[string]routeEntity
+	routeBodies       map[string][]byte
 	routeOrder        []string
 	routeByPair       map[string][]string
+	routePairBodies   map[string][]byte
 	prices            map[string]priceEntity
+	priceBodies       map[string][]byte
 	priceOrder        []string
 	priceByRouteTrain map[string]string
+	priceLookupBodies map[string][]byte
 	trips             map[string]tripEntity
+	tripBodies        map[string][]byte
 	tripOrder         []string
 
 	configList  listCache
@@ -244,36 +254,46 @@ func openStore(dataDir string) (*store, error) {
 func newSeededStore() *store {
 	st := &store{
 		configs:           map[string]configEntity{},
+		configBodies:      map[string][]byte{},
 		stations:          map[string]stationEntity{},
+		stationBodies:     map[string][]byte{},
 		stationByName:     map[string]string{},
+		stationNameBodies: map[string][]byte{},
+		stationIDBodies:   map[string][]byte{},
 		trains:            map[string]trainEntity{},
+		trainBodies:       map[string][]byte{},
 		routes:            map[string]routeEntity{},
+		routeBodies:       map[string][]byte{},
 		routeByPair:       map[string][]string{},
+		routePairBodies:   map[string][]byte{},
 		prices:            map[string]priceEntity{},
+		priceBodies:       map[string][]byte{},
 		priceByRouteTrain: map[string]string{},
+		priceLookupBodies: map[string][]byte{},
 		trips:             map[string]tripEntity{},
+		tripBodies:        map[string][]byte{},
 	}
 	var seed seedCatalog
 	if err := json.Unmarshal([]byte(seedCatalogJSON), &seed); err != nil {
 		panic(err)
 	}
 	for _, item := range seed.Configs {
-		st.upsertConfig(item)
+		st.upsertConfig(item, nil)
 	}
 	for _, item := range seed.Stations {
-		st.upsertStation(item)
+		st.upsertStation(item, nil)
 	}
 	for _, item := range seed.Trains {
-		st.upsertTrain(item)
+		st.upsertTrain(item, nil)
 	}
 	for _, item := range seed.Routes {
-		st.upsertRoute(item)
+		st.upsertRoute(item, nil)
 	}
 	for _, item := range seed.Prices {
-		st.upsertPrice(item)
+		st.upsertPrice(item, nil)
 	}
 	for _, item := range seed.Trips {
-		st.upsertTrip(item)
+		st.upsertTrip(item, nil)
 	}
 	return st
 }
@@ -446,19 +466,21 @@ func (st *store) handleConfig(req miniRequest, path string) miniResponse {
 			if err := decodeBody(req.body, &item); err != nil {
 				return badRequestResponse(err)
 			}
-			if err := st.mutate("config", item.Name, item, func() { st.upsertConfig(item) }); err != nil {
+			body := encodeSuccessJSON(item)
+			if err := st.mutate("config", item.Name, item, func() { st.upsertConfig(item, body) }); err != nil {
 				return errorResponse(err)
 			}
-			return jsonResponse(statusCreated, 1, "Success", item)
+			return cachedJSONResponse(statusCreated, body)
 		case methodPut:
 			var item configEntity
 			if err := decodeBody(req.body, &item); err != nil {
 				return badRequestResponse(err)
 			}
-			if err := st.mutate("config", item.Name, item, func() { st.upsertConfig(item) }); err != nil {
+			body := encodeSuccessJSON(item)
+			if err := st.mutate("config", item.Name, item, func() { st.upsertConfig(item, body) }); err != nil {
 				return errorResponse(err)
 			}
-			return jsonResponse(statusOK, 1, "Success", item)
+			return cachedJSONResponse(statusOK, body)
 		default:
 			return methodNotAllowedResponse("GET, POST, PUT")
 		}
@@ -468,12 +490,12 @@ func (st *store) handleConfig(req miniRequest, path string) miniResponse {
 		switch req.method {
 		case methodGet:
 			st.mu.RLock()
-			item, ok := st.configs[name]
+			body, ok := st.configBodies[name]
 			st.mu.RUnlock()
 			if !ok {
 				return jsonResponse(statusOK, 0, "Not Found", nil)
 			}
-			return jsonResponse(statusOK, 1, "Success", item)
+			return cachedJSONResponse(statusOK, body)
 		case methodDelete:
 			if err := st.mutateDelete("config", name, func() { st.deleteConfig(name) }); err != nil {
 				return errorResponse(err)
@@ -499,19 +521,21 @@ func (st *store) handleStation(req miniRequest, path string) miniResponse {
 			if err := decodeBody(req.body, &item); err != nil {
 				return badRequestResponse(err)
 			}
-			if err := st.mutate("station", item.ID, item, func() { st.upsertStation(item) }); err != nil {
+			body := encodeSuccessJSON(item)
+			if err := st.mutate("station", item.ID, item, func() { st.upsertStation(item, body) }); err != nil {
 				return errorResponse(err)
 			}
-			return jsonResponse(statusCreated, 1, "Success", item)
+			return cachedJSONResponse(statusCreated, body)
 		case methodPut:
 			var item stationEntity
 			if err := decodeBody(req.body, &item); err != nil {
 				return badRequestResponse(err)
 			}
-			if err := st.mutate("station", item.ID, item, func() { st.upsertStation(item) }); err != nil {
+			body := encodeSuccessJSON(item)
+			if err := st.mutate("station", item.ID, item, func() { st.upsertStation(item, body) }); err != nil {
 				return errorResponse(err)
 			}
-			return jsonResponse(statusOK, 1, "Success", item)
+			return cachedJSONResponse(statusOK, body)
 		case methodDelete:
 			var item stationEntity
 			if err := decodeBody(req.body, &item); err != nil {
@@ -528,22 +552,22 @@ func (st *store) handleStation(req miniRequest, path string) miniResponse {
 	if req.method == methodGet && strings.HasPrefix(path, "/stations/name/") {
 		id := strings.TrimPrefix(path, "/stations/name/")
 		st.mu.RLock()
-		item, ok := st.stations[id]
+		body, ok := st.stationNameBodies[id]
 		st.mu.RUnlock()
 		if !ok {
 			return jsonResponse(statusOK, 0, "Not Found", nil)
 		}
-		return jsonResponse(statusOK, 1, "Success", item.Name)
+		return cachedJSONResponse(statusOK, body)
 	}
 	if req.method == methodGet && strings.HasPrefix(path, "/stations/id/") {
 		name := strings.TrimPrefix(path, "/stations/id/")
 		st.mu.RLock()
-		id, ok := st.stationByName[name]
+		body, ok := st.stationIDBodies[name]
 		st.mu.RUnlock()
 		if !ok {
 			return jsonResponse(statusOK, 0, "Not Found", nil)
 		}
-		return jsonResponse(statusOK, 1, "Success", id)
+		return cachedJSONResponse(statusOK, body)
 	}
 	return notFoundResponse()
 }
@@ -561,10 +585,11 @@ func (st *store) handleTrain(req miniRequest, path string) miniResponse {
 			if err := decodeBody(req.body, &item); err != nil {
 				return badRequestResponse(err)
 			}
-			if err := st.mutate("train", item.ID, item, func() { st.upsertTrain(item) }); err != nil {
+			body := encodeSuccessJSON(item)
+			if err := st.mutate("train", item.ID, item, func() { st.upsertTrain(item, body) }); err != nil {
 				return errorResponse(err)
 			}
-			return jsonResponse(statusOK, 1, "Success", item)
+			return cachedJSONResponse(statusOK, body)
 		default:
 			return methodNotAllowedResponse("GET, POST, PUT")
 		}
@@ -574,12 +599,12 @@ func (st *store) handleTrain(req miniRequest, path string) miniResponse {
 		switch req.method {
 		case methodGet:
 			st.mu.RLock()
-			item, ok := st.trains[id]
+			body, ok := st.trainBodies[id]
 			st.mu.RUnlock()
 			if !ok {
 				return jsonResponse(statusOK, 0, "Not Found", nil)
 			}
-			return jsonResponse(statusOK, 1, "Success", item)
+			return cachedJSONResponse(statusOK, body)
 		case methodDelete:
 			if err := st.mutateDelete("train", id, func() { st.deleteTrain(id) }); err != nil {
 				return errorResponse(err)
@@ -609,10 +634,11 @@ func (st *store) handleRoute(req miniRequest, path string) miniResponse {
 			if err != nil {
 				return badRequestResponse(err)
 			}
-			if err := st.mutate("route", item.ID, item, func() { st.upsertRoute(item) }); err != nil {
+			body := encodeSuccessJSON(item)
+			if err := st.mutate("route", item.ID, item, func() { st.upsertRoute(item, body) }); err != nil {
 				return errorResponse(err)
 			}
-			return jsonResponse(statusOK, 1, "Success", item)
+			return cachedJSONResponse(statusOK, body)
 		default:
 			return methodNotAllowedResponse("GET, POST")
 		}
@@ -622,12 +648,12 @@ func (st *store) handleRoute(req miniRequest, path string) miniResponse {
 		switch {
 		case req.method == methodGet && len(parts) == 1:
 			st.mu.RLock()
-			item, ok := st.routes[parts[0]]
+			body, ok := st.routeBodies[parts[0]]
 			st.mu.RUnlock()
 			if !ok {
 				return jsonResponse(statusOK, 0, "Not Found", nil)
 			}
-			return jsonResponse(statusOK, 1, "Success", item)
+			return cachedJSONResponse(statusOK, body)
 		case req.method == methodDelete && len(parts) == 1:
 			id := parts[0]
 			if err := st.mutateDelete("route", id, func() { st.deleteRoute(id) }); err != nil {
@@ -637,15 +663,12 @@ func (st *store) handleRoute(req miniRequest, path string) miniResponse {
 		case req.method == methodGet && len(parts) == 2:
 			start, terminal := parts[0], parts[1]
 			st.mu.RLock()
-			ids := st.routeByPair[routePairKey(start, terminal)]
-			data := make([]routeEntity, 0, len(ids))
-			for _, id := range ids {
-				if item, ok := st.routes[id]; ok {
-					data = append(data, item)
-				}
-			}
+			body, ok := st.routePairBodies[routePairKey(start, terminal)]
 			st.mu.RUnlock()
-			return jsonResponse(statusOK, 1, "Success", data)
+			if !ok {
+				body = emptyRouteLookupBody
+			}
+			return cachedJSONResponse(statusOK, body)
 		default:
 			return methodNotAllowedResponse("GET, DELETE")
 		}
@@ -666,19 +689,21 @@ func (st *store) handlePrice(req miniRequest, path string) miniResponse {
 			if err := decodeBody(req.body, &item); err != nil {
 				return badRequestResponse(err)
 			}
-			if err := st.mutate("price", item.ID, item, func() { st.upsertPrice(item) }); err != nil {
+			body := encodeSuccessJSON(item)
+			if err := st.mutate("price", item.ID, item, func() { st.upsertPrice(item, body) }); err != nil {
 				return errorResponse(err)
 			}
-			return jsonResponse(statusCreated, 1, "Success", item)
+			return cachedJSONResponse(statusCreated, body)
 		case methodPut:
 			var item priceEntity
 			if err := decodeBody(req.body, &item); err != nil {
 				return badRequestResponse(err)
 			}
-			if err := st.mutate("price", item.ID, item, func() { st.upsertPrice(item) }); err != nil {
+			body := encodeSuccessJSON(item)
+			if err := st.mutate("price", item.ID, item, func() { st.upsertPrice(item, body) }); err != nil {
 				return errorResponse(err)
 			}
-			return jsonResponse(statusOK, 1, "Success", item)
+			return cachedJSONResponse(statusOK, body)
 		case methodDelete:
 			var item priceEntity
 			if err := decodeBody(req.body, &item); err != nil {
@@ -702,13 +727,12 @@ func (st *store) handlePrice(req miniRequest, path string) miniResponse {
 			return notFoundResponse()
 		}
 		st.mu.RLock()
-		id, ok := st.priceByRouteTrain[priceIndexKey(parts[0], parts[1])]
-		item, itemOK := st.prices[id]
+		body, ok := st.priceLookupBodies[priceIndexKey(parts[0], parts[1])]
 		st.mu.RUnlock()
-		if !ok || !itemOK {
+		if !ok {
 			return jsonResponse(statusOK, 0, "Not Found", nil)
 		}
-		return jsonResponse(statusOK, 1, "Success", item)
+		return cachedJSONResponse(statusOK, body)
 	}
 	return notFoundResponse()
 }
@@ -726,19 +750,21 @@ func (st *store) handleTravel(req miniRequest, path string) miniResponse {
 			if err != nil {
 				return badRequestResponse(err)
 			}
-			if err := st.mutate("travel", tripKey(item.TripID), item, func() { st.upsertTrip(item) }); err != nil {
+			body := encodeSuccessJSON(item)
+			if err := st.mutate("travel", tripKey(item.TripID), item, func() { st.upsertTrip(item, body) }); err != nil {
 				return errorResponse(err)
 			}
-			return jsonResponse(statusCreated, 1, "Success", item)
+			return cachedJSONResponse(statusCreated, body)
 		case methodPut:
 			item, err := decodeTrip(req.body)
 			if err != nil {
 				return badRequestResponse(err)
 			}
-			if err := st.mutate("travel", tripKey(item.TripID), item, func() { st.upsertTrip(item) }); err != nil {
+			body := encodeSuccessJSON(item)
+			if err := st.mutate("travel", tripKey(item.TripID), item, func() { st.upsertTrip(item, body) }); err != nil {
 				return errorResponse(err)
 			}
-			return jsonResponse(statusOK, 1, "Success", item)
+			return cachedJSONResponse(statusOK, body)
 		default:
 			return methodNotAllowedResponse("GET, POST, PUT")
 		}
@@ -748,12 +774,12 @@ func (st *store) handleTravel(req miniRequest, path string) miniResponse {
 		switch req.method {
 		case methodGet:
 			st.mu.RLock()
-			item, ok := st.trips[key]
+			body, ok := st.tripBodies[key]
 			st.mu.RUnlock()
 			if !ok {
 				return jsonResponse(statusOK, 0, "Not Found", nil)
 			}
-			return jsonResponse(statusOK, 1, "Success", item)
+			return cachedJSONResponse(statusOK, body)
 		case methodDelete:
 			if err := st.mutateDelete("travel", key, func() { st.deleteTrip(key) }); err != nil {
 				return errorResponse(err)
@@ -979,7 +1005,7 @@ func (st *store) applyEvent(event persistRecord) {
 		}
 		var item configEntity
 		if json.Unmarshal(event.Data, &item) == nil {
-			st.upsertConfig(item)
+			st.upsertConfig(item, nil)
 		}
 	case "station":
 		if event.Op == "delete" {
@@ -988,7 +1014,7 @@ func (st *store) applyEvent(event persistRecord) {
 		}
 		var item stationEntity
 		if json.Unmarshal(event.Data, &item) == nil {
-			st.upsertStation(item)
+			st.upsertStation(item, nil)
 		}
 	case "train":
 		if event.Op == "delete" {
@@ -997,7 +1023,7 @@ func (st *store) applyEvent(event persistRecord) {
 		}
 		var item trainEntity
 		if json.Unmarshal(event.Data, &item) == nil {
-			st.upsertTrain(item)
+			st.upsertTrain(item, nil)
 		}
 	case "route":
 		if event.Op == "delete" {
@@ -1006,7 +1032,7 @@ func (st *store) applyEvent(event persistRecord) {
 		}
 		var item routeEntity
 		if json.Unmarshal(event.Data, &item) == nil {
-			st.upsertRoute(item)
+			st.upsertRoute(item, nil)
 		}
 	case "price":
 		if event.Op == "delete" {
@@ -1015,7 +1041,7 @@ func (st *store) applyEvent(event persistRecord) {
 		}
 		var item priceEntity
 		if json.Unmarshal(event.Data, &item) == nil {
-			st.upsertPrice(item)
+			st.upsertPrice(item, nil)
 		}
 	case "travel":
 		if event.Op == "delete" {
@@ -1024,65 +1050,89 @@ func (st *store) applyEvent(event persistRecord) {
 		}
 		var item tripEntity
 		if json.Unmarshal(event.Data, &item) == nil {
-			st.upsertTrip(item)
+			st.upsertTrip(item, nil)
 		}
 	}
 }
 
-func (st *store) upsertConfig(item configEntity) {
+func (st *store) upsertConfig(item configEntity, body []byte) {
 	if _, exists := st.configs[item.Name]; !exists {
 		st.configOrder = append(st.configOrder, item.Name)
 	}
+	if body == nil {
+		body = encodeSuccessJSON(item)
+	}
 	st.configs[item.Name] = item
+	st.configBodies[item.Name] = body
 	st.configList.markDirty()
 }
 
 func (st *store) deleteConfig(name string) {
 	delete(st.configs, name)
+	delete(st.configBodies, name)
 	st.configOrder = removeKey(st.configOrder, name)
 	st.configList.markDirty()
 }
 
-func (st *store) upsertStation(item stationEntity) {
+func (st *store) upsertStation(item stationEntity, body []byte) {
 	if old, exists := st.stations[item.ID]; exists {
 		delete(st.stationByName, old.Name)
+		delete(st.stationIDBodies, old.Name)
 	} else {
 		st.stationOrder = append(st.stationOrder, item.ID)
 	}
+	if body == nil {
+		body = encodeSuccessJSON(item)
+	}
 	st.stations[item.ID] = item
+	st.stationBodies[item.ID] = body
 	st.stationByName[item.Name] = item.ID
+	st.stationNameBodies[item.ID] = encodeSuccessJSON(item.Name)
+	st.stationIDBodies[item.Name] = encodeSuccessJSON(item.ID)
 	st.stationList.markDirty()
 }
 
 func (st *store) deleteStation(id string) {
 	if old, ok := st.stations[id]; ok {
 		delete(st.stationByName, old.Name)
+		delete(st.stationIDBodies, old.Name)
 	}
 	delete(st.stations, id)
+	delete(st.stationBodies, id)
+	delete(st.stationNameBodies, id)
 	st.stationOrder = removeKey(st.stationOrder, id)
 	st.stationList.markDirty()
 }
 
-func (st *store) upsertTrain(item trainEntity) {
+func (st *store) upsertTrain(item trainEntity, body []byte) {
 	if _, exists := st.trains[item.ID]; !exists {
 		st.trainOrder = append(st.trainOrder, item.ID)
 	}
+	if body == nil {
+		body = encodeSuccessJSON(item)
+	}
 	st.trains[item.ID] = item
+	st.trainBodies[item.ID] = body
 	st.trainList.markDirty()
 }
 
 func (st *store) deleteTrain(id string) {
 	delete(st.trains, id)
+	delete(st.trainBodies, id)
 	st.trainOrder = removeKey(st.trainOrder, id)
 	st.trainList.markDirty()
 }
 
-func (st *store) upsertRoute(item routeEntity) {
+func (st *store) upsertRoute(item routeEntity, body []byte) {
 	old, exists := st.routes[item.ID]
 	if !exists {
 		st.routeOrder = append(st.routeOrder, item.ID)
 	}
+	if body == nil {
+		body = encodeSuccessJSON(item)
+	}
 	st.routes[item.ID] = item
+	st.routeBodies[item.ID] = body
 	newPair := routePairKey(item.StartStationID, item.TerminalStationID)
 	if exists {
 		oldPair := routePairKey(old.StartStationID, old.TerminalStationID)
@@ -1097,6 +1147,7 @@ func (st *store) upsertRoute(item routeEntity) {
 func (st *store) deleteRoute(id string) {
 	old, ok := st.routes[id]
 	delete(st.routes, id)
+	delete(st.routeBodies, id)
 	st.routeOrder = removeKey(st.routeOrder, id)
 	if ok {
 		st.rebuildRoutePair(routePairKey(old.StartStationID, old.TerminalStationID))
@@ -1104,14 +1155,20 @@ func (st *store) deleteRoute(id string) {
 	st.routeList.markDirty()
 }
 
-func (st *store) upsertPrice(item priceEntity) {
+func (st *store) upsertPrice(item priceEntity, body []byte) {
 	if old, exists := st.prices[item.ID]; exists {
 		delete(st.priceByRouteTrain, priceIndexKey(old.RouteID, old.TrainType))
+		delete(st.priceLookupBodies, priceIndexKey(old.RouteID, old.TrainType))
 	} else {
 		st.priceOrder = append(st.priceOrder, item.ID)
 	}
+	if body == nil {
+		body = encodeSuccessJSON(item)
+	}
 	st.prices[item.ID] = item
+	st.priceBodies[item.ID] = body
 	st.priceByRouteTrain[priceIndexKey(item.RouteID, item.TrainType)] = item.ID
+	st.priceLookupBodies[priceIndexKey(item.RouteID, item.TrainType)] = body
 	st.priceList.markDirty()
 }
 
@@ -1128,7 +1185,9 @@ func (st *store) deletePrice(item priceEntity) {
 func (st *store) deletePriceByKey(key string) {
 	if old, ok := st.prices[key]; ok {
 		delete(st.priceByRouteTrain, priceIndexKey(old.RouteID, old.TrainType))
+		delete(st.priceLookupBodies, priceIndexKey(old.RouteID, old.TrainType))
 		delete(st.prices, key)
+		delete(st.priceBodies, key)
 		st.priceOrder = removeKey(st.priceOrder, key)
 		st.priceList.markDirty()
 		return
@@ -1138,17 +1197,22 @@ func (st *store) deletePriceByKey(key string) {
 	}
 }
 
-func (st *store) upsertTrip(item tripEntity) {
+func (st *store) upsertTrip(item tripEntity, body []byte) {
 	key := tripKey(item.TripID)
 	if _, exists := st.trips[key]; !exists {
 		st.tripOrder = append(st.tripOrder, key)
 	}
+	if body == nil {
+		body = encodeSuccessJSON(item)
+	}
 	st.trips[key] = item
+	st.tripBodies[key] = body
 	st.tripList.markDirty()
 }
 
 func (st *store) deleteTrip(key string) {
 	delete(st.trips, key)
+	delete(st.tripBodies, key)
 	st.tripOrder = removeKey(st.tripOrder, key)
 	st.tripList.markDirty()
 }
@@ -1299,17 +1363,21 @@ func (st *store) tripListSnapshot() ([]tripEntity, uint64) {
 
 func (st *store) rebuildRoutePair(pair string) {
 	ids := make([]string, 0)
+	data := make([]routeEntity, 0)
 	for _, id := range st.routeOrder {
 		item, ok := st.routes[id]
 		if ok && routePairKey(item.StartStationID, item.TerminalStationID) == pair {
 			ids = append(ids, id)
+			data = append(data, item)
 		}
 	}
 	if len(ids) == 0 {
 		delete(st.routeByPair, pair)
+		delete(st.routePairBodies, pair)
 		return
 	}
 	st.routeByPair[pair] = ids
+	st.routePairBodies[pair] = encodeSuccessJSON(data)
 }
 
 func tripKey(id tripID) string {
@@ -1345,6 +1413,8 @@ func encodeEnvelopeJSON(appStatus int, msg string, data interface{}) []byte {
 	}
 	return append(body, '\n')
 }
+
+var emptyRouteLookupBody = encodeSuccessJSON([]routeEntity{})
 
 func textResponse(body string) miniResponse {
 	return miniResponse{status: statusOK, contentType: contentTypeText, body: []byte(body)}
