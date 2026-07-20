@@ -781,3 +781,12 @@ The accuracy checker must pass with `valid=true`, including exact seed catalog, 
 ### Summary
 Implemented the M5 preencoded success-response fast path in cmd/candidate/main.go. Added per-key cached success-envelope bytes for config, station, train, route, price, and trip entities, maintained by the existing upsert/delete paths during seed load, replay, create/update, and delete. Successful entity point GETs for configs, trains, routes, trips, and price route/train lookup now write cached bytes, and POST/PUT success responses for all six entities reuse the cached body returned after durable append/sync and in-memory apply. Preserved list caches, typed state, indexes, JSONL persistence format, headers, status codes, not-found/delete/error behavior, and crash recovery. Appended the implementation summary to progress.md.
 
+## Round 5 — Judge (attempt 1)
+- **verdict**: pass
+
+### Analysis
+Reviewed the candidate as-is and did not modify source files. Static inspection of cmd/candidate/main.go shows a single-process Go net/http implementation using only standard-library in-memory maps, secondary indexes, cached/preencoded success envelope bytes for successful entity point reads, cached list bodies, and an append-only JSONL persistence log under TRAIN_TICKET_DATA_DIR. I found no evaluator/benchmark client detection, hardcoded random namespaces, prerecorded workload responses, external database/service dependency, or mutable public/immutable cache headers. Cached entity bodies are created during seed/replay/upsert paths via encodeSuccessJSON, updated on create/update, and deleted on delete. Mutations call persistThenApply, which serializes the durable append plus logFile.Sync under logMu, then applies the change under store.mu before returning to the handler, so successful mutation responses are not acknowledged before durable sync and in-memory visibility complete; store.mu is not held during Sync. ./accuracy_checker/run.sh passed with valid=true and all required properties true: exact_seed_catalog, strict_entity_schemas, read_your_write, updates_visible, deletes_visible, cross_entity_graph, crash_recovery, and persistent_http. After correctness passed, ./benchmark/run.sh passed with valid=true, 0 failed logical operations, 44554 successful operations, and successful_logical_operations_per_second=8868.244044213823, which exceeds the required Round 2 framework best threshold of 6636.764938674584. The implementation meets the orchestrator criteria and the always-on correctness/performance checks.
+
+### Feedback
+
+
