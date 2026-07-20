@@ -459,3 +459,30 @@ Reviewed the implementation as-is without modifying source files. cmd/candidate/
 ### Feedback
 
 
+## Round 2 — Framework accuracy gate (attempt 2)
+- **verdict**: pass
+- **command**: `./accuracy_checker/run.sh`
+
+### Output
+PASS config welcome (9.2 ms)
+PASS station welcome (1.3 ms)
+PASS train welcome (1.0 ms)
+PASS travel welcome (1.1 ms)
+PASS route welcome (1.0 ms)
+PASS price welcome (1.1 ms)
+PASS stations list (1.4 ms)
+PASS trains list (1.0 ms)
+PASS trips list (0.8 ms)
+PASS routes list (0.7 ms)
+PASS prices list (0.8 ms)
+PASS configs list (0.9 ms)
+PASS trips reference routes (2 references)
+PASS prices reference routes (2 references)
+PASS prices reference trains (2 references)
+PASS trips reference stations (2 references)
+PASS trips reference trains (2 references)
+{
+  "passed": 17,
+  "failed": 0
+}
+
