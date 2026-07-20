@@ -83,3 +83,14 @@ Evaluator-owned files were modified: _evaluator/microservice/round2-benchmark-in
 ### Summary
 Removed the disallowed generated evaluator-owned artifacts from _evaluator/microservice, reran the unmodified accuracy checker and benchmark, captured the valid benchmark JSON at round3-benchmark-final.json, and appended the diagnostic entry to progress.md. No candidate code was changed this round because the evidence did not identify a clear single low-risk cmd/candidate/main.go change. Final benchmark: valid=true, failed_requests=0, primary_value/vibesys_score=39998.63581852637 requests/s, p95=6.250701199999997 ms, p99=10.578373960000006 ms. Hottest operation was travel_welcome at p99=10.6518736 ms; dominant mechanism remains uniform new_per_request TCP/HTTP protocol time plus small queue wait.
 
+## Round 1 — Judge (attempt 3)
+- **verdict**: pass
+
+### Analysis
+Reviewed the implementation as-is and did not modify source files. The candidate starts through ./run.sh, binds 127.0.0.1:18080, and is a single Go service with immutable in-memory seeded catalog data serialized into the contracted response envelopes. Static inspection of cmd/candidate/main.go found route handling for all welcome and list routes in CANDIDATE_CONTRACT.md, normal 404 behavior for unknown routes, 405 for non-GET requests, and no benchmark-sequence, evaluator-output, client-identity, request-rate, or request-order special-casing. The response data is coherent across stations, trains, trips, routes, prices, and configs.
+
+Required correctness passed: ./accuracy_checker/run.sh exited 0 with 17 passed and 0 failed checks, including entity field validation and cross-entity referential integrity. Required benchmark passed: ./benchmark/run.sh --output-json /tmp/train-ticket-review-benchmark.json exited 0 with valid=true, constraints passed, primary_metric=requests_per_second, primary_value=39992.82677460979 requests/s, 400000 successful requests, 0 failed requests, success_rate=1, error_rate=0, p95 latency=5.773264799999999 ms, and p99 latency=10.08824948 ms. The hottest operation by p99 in my run was configs at 10.162966239999998 ms; protocol p99 was 7.220175470000002 ms and queue wait p99 was 4.113749150000001 ms. The wrapper added vibesys_score equal to the primary value. No evaluator-owned round/request artifacts are present under _evaluator after the run. Package test with /usr/local/go/bin/go test ./... passed, and candidate logs showed only normal SIGTERM shutdown. progress.md contains the required measured primary value, p95/p99 latency, and hottest operation/mechanism entry. The implementation meets the orchestrator criteria and always-on correctness/performance checks.
+
+### Feedback
+
+
