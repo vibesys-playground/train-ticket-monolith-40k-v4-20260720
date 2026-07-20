@@ -1,0 +1,26 @@
+[
+  {
+    "round": 1,
+    "commit": "26f4d5c44f34320383438f0da1c97634a8c687b0",
+    "perf_metric": 39977.72733270208,
+    "perf_unit": "vibesys_score",
+    "passed": true,
+    "profile_skipped": false
+  },
+  {
+    "round": 2,
+    "commit": "c5aaa57b58a60413a7162febae1b1b714238c895",
+    "perf_metric": 39983.21632524958,
+    "perf_unit": "vibesys_score",
+    "passed": true,
+    "profile_skipped": false
+  },
+  {
+    "round": 3,
+    "commit": "a4080d6851dfc30d3eafc561c2c087df94117ae1",
+    "perf_metric": 39924.937556090124,
+    "perf_unit": "vibesys_score",
+    "passed": true,
+    "profile_skipped": false
+  }
+]
