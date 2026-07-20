@@ -160,50 +160,74 @@ func acceptWorker(listener net.Listener, stop <-chan struct{}, errs chan<- error
 }
 
 func handleConn(conn net.Conn) {
-	defer conn.Close()
-
 	var buf [4096]byte
 	n := 0
-	spaces := 0
+	line := requestLineState{methodEnd: -1, targetEnd: -1}
 	for {
 		if n == len(buf) {
-			_, _ = conn.Write(notFoundResponse)
+			writeAndClose(conn, notFoundResponse)
 			return
 		}
 		prior := n
 		read, err := conn.Read(buf[prior:])
 		if err != nil {
+			_ = conn.Close()
 			return
 		}
 		n += read
-		if requestLineReady(buf[prior:n], &spaces) {
-			break
+		ready, ok := line.scan(buf[prior:n], prior)
+		if !ok {
+			writeAndClose(conn, notFoundResponse)
+			return
+		}
+		if ready {
+			resp := responseForParsedRequestLine(buf[:line.methodEnd], buf[line.methodEnd+1:line.targetEnd])
+			writeAndClose(conn, resp)
+			return
 		}
 	}
-
-	_, _ = conn.Write(responseForRequestLine(buf[:n]))
 }
 
-func requestLineReady(chunk []byte, spaces *int) bool {
-	for _, b := range chunk {
+type requestLineState struct {
+	spaces    int
+	methodEnd int
+	targetEnd int
+}
+
+func (line *requestLineState) scan(chunk []byte, offset int) (ready bool, ok bool) {
+	for i, b := range chunk {
+		pos := offset + i
 		switch b {
 		case ' ':
-			(*spaces)++
-			if *spaces == 2 {
-				return true
+			if line.spaces == 0 {
+				if pos == 0 {
+					return false, false
+				}
+				line.methodEnd = pos
+				line.spaces = 1
+				continue
+			}
+			if line.spaces == 1 {
+				if pos == line.methodEnd+1 {
+					return false, false
+				}
+				line.targetEnd = pos
+				line.spaces = 2
+				return true, true
 			}
 		case '\r', '\n':
-			return true
+			return false, false
 		}
 	}
-	return false
+	return false, true
 }
 
-func responseForRequestLine(req []byte) []byte {
-	method, target, ok := parseRequestLine(req)
-	if !ok {
-		return notFoundResponse
-	}
+func writeAndClose(conn net.Conn, resp []byte) {
+	_, _ = conn.Write(resp)
+	_ = conn.Close()
+}
+
+func responseForParsedRequestLine(method []byte, target []byte) []byte {
 	if !isGET(method) {
 		return methodNotAllowedResponse
 	}
