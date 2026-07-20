@@ -1,0 +1,22 @@
+version = 1
+
+[agent]
+domain = "microservices"
+
+[workspace]
+seed = "../../starters/train-ticket-monolith-go-40k"
+
+[evaluator]
+source = "../../evaluators/microservice"
+
+[accuracy]
+command = ["./accuracy_checker/run.sh"]
+timeout_seconds = 120
+
+[benchmark]
+command = ["./benchmark/run.sh"]
+timeout_seconds = 300
+
+[benchmark.result]
+json_argument = "--output-json"
+metric = "vibesys_score"
