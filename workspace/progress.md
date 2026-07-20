@@ -486,3 +486,267 @@ PASS trips reference trains (2 references)
   "failed": 0
 }
 
+## Round 2 — Framework benchmark (attempt 2)
+- **verdict**: pass
+- **command**: `./benchmark/run.sh`
+- **vibesys_score**: 39983.21632524958
+
+### Output
+           "p999": 44.30476936000023,
+            "max": 67.639857
+          }
+        },
+        "prices": {
+          "requests": 50076,
+          "successes": 50076,
+          "failures": 0,
+          "latency_ms": {
+            "count": 50076,
+            "mean": 8.450442284167996,
+            "p50": 4.3849409999999995,
+            "p90": 21.582085999999997,
+            "p95": 26.065564,
+            "p99": 35.69074825,
+            "p999": 51.03727890000003,
+            "max": 72.301081
+          },
+          "queue_wait_ms": {
+            "count": 50076,
+            "mean": 0.8424472333852544,
+            "p50": 0.0156705,
+            "p90": 3.2286775,
+            "p95": 6.14355925,
+            "p99": 10.65959875,
+            "p999": 13.35936200000009,
+            "max": 17.873994
+          },
+          "protocol_time_ms": {
+            "count": 50076,
+            "mean": 7.499442081655858,
+            "p50": 4.239685,
+            "p90": 18.468968,
+            "p95": 21.943347,
+            "p99": 29.37317325,
+            "p999": 46.68230225000023,
+            "max": 67.928265
+          }
+        },
+        "routes": {
+          "requests": 49799,
+          "successes": 49799,
+          "failures": 0,
+          "latency_ms": {
+            "count": 49799,
+            "mean": 8.410657533966482,
+            "p50": 4.25951,
+            "p90": 21.4658544,
+            "p95": 25.976735399999992,
+            "p99": 35.10384289999996,
+            "p999": 52.26199629400037,
+            "max": 76.803067
+          },
+          "queue_wait_ms": {
+            "count": 49799,
+            "mean": 0.8442839465250317,
+            "p50": 0.015791,
+            "p90": 3.242022600000001,
+            "p95": 6.275931899999999,
+            "p99": 10.60338328,
+            "p999": 13.14392677200002,
+            "max": 20.860952
+          },
+          "protocol_time_ms": {
+            "count": 49799,
+            "mean": 7.4577127179059435,
+            "p50": 4.131091,
+            "p90": 18.411148800000007,
+            "p95": 21.835267099999985,
+            "p99": 29.37151355999999,
+            "p999": 46.67598438200015,
+            "max": 76.761403
+          }
+        },
+        "stations": {
+          "requests": 75131,
+          "successes": 75131,
+          "failures": 0,
+          "latency_ms": {
+            "count": 75131,
+            "mean": 8.463850365521594,
+            "p50": 4.38646,
+            "p90": 21.628147,
+            "p95": 25.910383000000003,
+            "p99": 35.18682639999999,
+            "p999": 50.765907350000006,
+            "max": 72.420828
+          },
+          "queue_wait_ms": {
+            "count": 75131,
+            "mean": 0.840994275705103,
+            "p50": 0.015734,
+            "p90": 3.221705,
+            "p95": 6.165746,
+            "p99": 10.607255699999994,
+            "p999": 13.258495860000036,
+            "max": 17.152646
+          },
+          "protocol_time_ms": {
+            "count": 75131,
+            "mean": 7.512917542971599,
+            "p50": 4.241724,
+            "p90": 18.52,
+            "p95": 21.917965,
+            "p99": 29.263998299999983,
+            "p999": 45.82566711000041,
+            "max": 72.404658
+          }
+        },
+        "trains": {
+          "requests": 75015,
+          "successes": 75015,
+          "failures": 0,
+          "latency_ms": {
+            "count": 75015,
+            "mean": 8.405340983616664,
+            "p50": 4.29689,
+            "p90": 21.481178800000002,
+            "p95": 25.8399025,
+            "p99": 35.0533927,
+            "p999": 52.17961567800059,
+            "max": 74.224226
+          },
+          "queue_wait_ms": {
+            "count": 75015,
+            "mean": 0.8269382853029386,
+            "p50": 0.015599,
+            "p90": 3.163081800000004,
+            "p95": 6.144323300000001,
+            "p99": 10.58671476,
+            "p999": 13.143415282000072,
+            "max": 17.17181
+          },
+          "protocol_time_ms": {
+            "count": 75015,
+            "mean": 7.468849288808919,
+            "p50": 4.155134,
+            "p90": 18.445512000000004,
+            "p95": 21.79708100000001,
+            "p99": 29.138242940000005,
+            "p999": 46.217523112001004,
+            "max": 63.588015
+          }
+        },
+        "travel_welcome": {
+          "requests": 25197,
+          "successes": 25197,
+          "failures": 0,
+          "latency_ms": {
+            "count": 25197,
+            "mean": 8.45714087673136,
+            "p50": 4.343118,
+            "p90": 21.694125600000003,
+            "p95": 26.381443399999988,
+            "p99": 35.378675480000005,
+            "p999": 50.90429857200015,
+            "max": 62.566591
+          },
+          "queue_wait_ms": {
+            "count": 25197,
+            "mean": 0.8267166767869207,
+            "p50": 0.015766,
+            "p90": 3.2019442000000016,
+            "p95": 6.080093799999998,
+            "p99": 10.43816816,
+            "p999": 12.837274408000173,
+            "max": 16.281315
+          },
+          "protocol_time_ms": {
+            "count": 25197,
+            "mean": 7.527879263761568,
+            "p50": 4.2047,
+            "p90": 18.582488400000003,
+            "p95": 22.212828599999995,
+            "p99": 29.989521120000056,
+            "p999": 45.05322554800046,
+            "max": 59.622159
+          }
+        },
+        "trips": {
+          "requests": 99629,
+          "successes": 99629,
+          "failures": 0,
+          "latency_ms": {
+            "count": 99629,
+            "mean": 8.406334991478362,
+            "p50": 4.247658,
+            "p90": 21.474360799999996,
+            "p95": 26.046260799999988,
+            "p99": 35.87458484000002,
+            "p999": 51.72193671200153,
+            "max": 71.177019
+          },
+          "queue_wait_ms": {
+            "count": 99629,
+            "mean": 0.8178244032360038,
+            "p50": 0.015621,
+            "p90": 3.0910895999999997,
+            "p95": 6.131215999999981,
+            "p99": 10.54370232,
+            "p999": 13.274360176000044,
+            "max": 17.320121
+          },
+          "protocol_time_ms": {
+            "count": 99629,
+            "mean": 7.486971897569982,
+            "p50": 4.122135,
+            "p90": 18.425959199999998,
+            "p95": 21.880351199999986,
+            "p99": 29.94113140000001,
+            "p999": 46.60016801200158,
+            "max": 68.68308
+          }
+        }
+      },
+      "load_generator": {
+        "target_rate": 40000,
+        "offered_rate": 39999.987059971834,
+        "min_offered_rate": 38000,
+        "submitted_requests": 400000,
+        "max_queue_depth": 0,
+        "scheduler_lag_ms": {
+          "count": 400000,
+          "mean": 0.2608535195599996,
+          "p50": 0.011193,
+          "p90": 0.719904500000001,
+          "p95": 1.8444093,
+          "p99": 4.153972250000002,
+          "p999": 7.818091242000154,
+          "max": 13.057432
+        },
+        "sustained": true
+      }
+    }
+  ],
+  "aggregate": {
+    "trials": 1,
+    "median": 39983.21632524958,
+    "mad": 0,
+    "iqr": 0
+  },
+  "constraints": {
+    "passed": true,
+    "max_error_rate": 0
+  },
+  "vibesys_score": 39983.21632524958
+}
+
+__VIBESYS_FRAMEWORK_BENCHMARK_JSON_END__
+
+[stderr] workload=train-ticket-read-only-monolith-40k application=declarative model=open_loop rate=40000.00 duration=10.00s warmup=2.00s concurrency=4096 repetitions=1 seed=1
+[stderr] target=station protocol=http address=http://localhost:18080 session_policy=new_per_request
+[stderr] target=train protocol=http address=http://localhost:18080 session_policy=new_per_request
+[stderr] target=travel protocol=http address=http://localhost:18080 session_policy=new_per_request
+[stderr] target=route protocol=http address=http://localhost:18080 session_policy=new_per_request
+[stderr] target=price protocol=http address=http://localhost:18080 session_policy=new_per_request
+[stderr] target=config protocol=http address=http://localhost:18080 session_policy=new_per_request
+
