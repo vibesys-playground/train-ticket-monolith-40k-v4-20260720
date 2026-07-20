@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -113,6 +114,17 @@ type persistRecord struct {
 	Data    json.RawMessage `json:"data,omitempty"`
 }
 
+type cachedList struct {
+	version uint64
+	body    []byte
+}
+
+type listCache struct {
+	version   atomic.Uint64
+	value     atomic.Value
+	rebuildMu sync.Mutex
+}
+
 type store struct {
 	mu    sync.RWMutex
 	logMu sync.Mutex
@@ -133,12 +145,12 @@ type store struct {
 	trips             map[string]tripEntity
 	tripOrder         []string
 
-	configListJSON  []byte
-	stationListJSON []byte
-	trainListJSON   []byte
-	routeListJSON   []byte
-	priceListJSON   []byte
-	tripListJSON    []byte
+	configList  listCache
+	stationList listCache
+	trainList   listCache
+	routeList   listCache
+	priceList   listCache
+	tripList    listCache
 
 	logFile *os.File
 }
@@ -287,10 +299,7 @@ func (st *store) handleConfig(w http.ResponseWriter, r *http.Request, path strin
 	if path == "/configs" {
 		switch r.Method {
 		case http.MethodGet:
-			st.mu.RLock()
-			body := st.configListJSON
-			st.mu.RUnlock()
-			writeCachedJSON(w, http.StatusOK, body)
+			writeCachedJSON(w, http.StatusOK, st.configListBody())
 		case http.MethodPost:
 			var item configEntity
 			if !decodeBody(w, r, &item) {
@@ -350,10 +359,7 @@ func (st *store) handleStation(w http.ResponseWriter, r *http.Request, path stri
 	if path == "/stations" {
 		switch r.Method {
 		case http.MethodGet:
-			st.mu.RLock()
-			body := st.stationListJSON
-			st.mu.RUnlock()
-			writeCachedJSON(w, http.StatusOK, body)
+			writeCachedJSON(w, http.StatusOK, st.stationListBody())
 		case http.MethodPost:
 			var item stationEntity
 			if !decodeBody(w, r, &item) {
@@ -424,10 +430,7 @@ func (st *store) handleTrain(w http.ResponseWriter, r *http.Request, path string
 	if path == "/trains" {
 		switch r.Method {
 		case http.MethodGet:
-			st.mu.RLock()
-			body := st.trainListJSON
-			st.mu.RUnlock()
-			writeCachedJSON(w, http.StatusOK, body)
+			writeCachedJSON(w, http.StatusOK, st.trainListBody())
 		case http.MethodPost, http.MethodPut:
 			var item trainEntity
 			if !decodeBody(w, r, &item) {
@@ -477,10 +480,7 @@ func (st *store) handleRoute(w http.ResponseWriter, r *http.Request, path string
 	if path == "/routes" {
 		switch r.Method {
 		case http.MethodGet:
-			st.mu.RLock()
-			body := st.routeListJSON
-			st.mu.RUnlock()
-			writeCachedJSON(w, http.StatusOK, body)
+			writeCachedJSON(w, http.StatusOK, st.routeListBody())
 		case http.MethodPost:
 			var input routeWrite
 			if !decodeBody(w, r, &input) {
@@ -548,10 +548,7 @@ func (st *store) handlePrice(w http.ResponseWriter, r *http.Request, path string
 	if path == "/prices" {
 		switch r.Method {
 		case http.MethodGet:
-			st.mu.RLock()
-			body := st.priceListJSON
-			st.mu.RUnlock()
-			writeCachedJSON(w, http.StatusOK, body)
+			writeCachedJSON(w, http.StatusOK, st.priceListBody())
 		case http.MethodPost:
 			var item priceEntity
 			if !decodeBody(w, r, &item) {
@@ -619,10 +616,7 @@ func (st *store) handleTravel(w http.ResponseWriter, r *http.Request, path strin
 	if path == "/trips" {
 		switch r.Method {
 		case http.MethodGet:
-			st.mu.RLock()
-			body := st.tripListJSON
-			st.mu.RUnlock()
-			writeCachedJSON(w, http.StatusOK, body)
+			writeCachedJSON(w, http.StatusOK, st.tripListBody())
 		case http.MethodPost:
 			item, ok := decodeTrip(w, r)
 			if !ok {
@@ -898,13 +892,13 @@ func (st *store) upsertConfig(item configEntity) {
 		st.configOrder = append(st.configOrder, item.Name)
 	}
 	st.configs[item.Name] = item
-	st.rebuildConfigList()
+	st.configList.markDirty()
 }
 
 func (st *store) deleteConfig(name string) {
 	delete(st.configs, name)
 	st.configOrder = removeKey(st.configOrder, name)
-	st.rebuildConfigList()
+	st.configList.markDirty()
 }
 
 func (st *store) upsertStation(item stationEntity) {
@@ -915,7 +909,7 @@ func (st *store) upsertStation(item stationEntity) {
 	}
 	st.stations[item.ID] = item
 	st.stationByName[item.Name] = item.ID
-	st.rebuildStationList()
+	st.stationList.markDirty()
 }
 
 func (st *store) deleteStation(id string) {
@@ -924,7 +918,7 @@ func (st *store) deleteStation(id string) {
 	}
 	delete(st.stations, id)
 	st.stationOrder = removeKey(st.stationOrder, id)
-	st.rebuildStationList()
+	st.stationList.markDirty()
 }
 
 func (st *store) upsertTrain(item trainEntity) {
@@ -932,13 +926,13 @@ func (st *store) upsertTrain(item trainEntity) {
 		st.trainOrder = append(st.trainOrder, item.ID)
 	}
 	st.trains[item.ID] = item
-	st.rebuildTrainList()
+	st.trainList.markDirty()
 }
 
 func (st *store) deleteTrain(id string) {
 	delete(st.trains, id)
 	st.trainOrder = removeKey(st.trainOrder, id)
-	st.rebuildTrainList()
+	st.trainList.markDirty()
 }
 
 func (st *store) upsertRoute(item routeEntity) {
@@ -955,7 +949,7 @@ func (st *store) upsertRoute(item routeEntity) {
 		}
 	}
 	st.rebuildRoutePair(newPair)
-	st.rebuildRouteList()
+	st.routeList.markDirty()
 }
 
 func (st *store) deleteRoute(id string) {
@@ -965,7 +959,7 @@ func (st *store) deleteRoute(id string) {
 	if ok {
 		st.rebuildRoutePair(routePairKey(old.StartStationID, old.TerminalStationID))
 	}
-	st.rebuildRouteList()
+	st.routeList.markDirty()
 }
 
 func (st *store) upsertPrice(item priceEntity) {
@@ -976,7 +970,7 @@ func (st *store) upsertPrice(item priceEntity) {
 	}
 	st.prices[item.ID] = item
 	st.priceByRouteTrain[priceIndexKey(item.RouteID, item.TrainType)] = item.ID
-	st.rebuildPriceList()
+	st.priceList.markDirty()
 }
 
 func (st *store) deletePrice(item priceEntity) {
@@ -994,7 +988,7 @@ func (st *store) deletePriceByKey(key string) {
 		delete(st.priceByRouteTrain, priceIndexKey(old.RouteID, old.TrainType))
 		delete(st.prices, key)
 		st.priceOrder = removeKey(st.priceOrder, key)
-		st.rebuildPriceList()
+		st.priceList.markDirty()
 		return
 	}
 	if id, ok := st.priceByRouteTrain[key]; ok {
@@ -1008,73 +1002,157 @@ func (st *store) upsertTrip(item tripEntity) {
 		st.tripOrder = append(st.tripOrder, key)
 	}
 	st.trips[key] = item
-	st.rebuildTripList()
+	st.tripList.markDirty()
 }
 
 func (st *store) deleteTrip(key string) {
 	delete(st.trips, key)
 	st.tripOrder = removeKey(st.tripOrder, key)
-	st.rebuildTripList()
+	st.tripList.markDirty()
 }
 
-func (st *store) rebuildConfigList() {
+func (c *listCache) markDirty() {
+	c.version.Add(1)
+}
+
+func (c *listCache) loadClean() ([]byte, bool) {
+	value := c.value.Load()
+	if value == nil {
+		return nil, false
+	}
+	cached := value.(cachedList)
+	if cached.version != c.version.Load() {
+		return nil, false
+	}
+	return cached.body, true
+}
+
+func (c *listCache) rebuild(build func() (uint64, []byte)) []byte {
+	if body, ok := c.loadClean(); ok {
+		return body
+	}
+	c.rebuildMu.Lock()
+	defer c.rebuildMu.Unlock()
+	if body, ok := c.loadClean(); ok {
+		return body
+	}
+	version, body := build()
+	c.value.Store(cachedList{version: version, body: body})
+	return body
+}
+
+func (st *store) configListBody() []byte {
+	return st.configList.rebuild(func() (uint64, []byte) {
+		data, version := st.configListSnapshot()
+		return version, encodeSuccessJSON(data)
+	})
+}
+
+func (st *store) stationListBody() []byte {
+	return st.stationList.rebuild(func() (uint64, []byte) {
+		data, version := st.stationListSnapshot()
+		return version, encodeSuccessJSON(data)
+	})
+}
+
+func (st *store) trainListBody() []byte {
+	return st.trainList.rebuild(func() (uint64, []byte) {
+		data, version := st.trainListSnapshot()
+		return version, encodeSuccessJSON(data)
+	})
+}
+
+func (st *store) routeListBody() []byte {
+	return st.routeList.rebuild(func() (uint64, []byte) {
+		data, version := st.routeListSnapshot()
+		return version, encodeSuccessJSON(data)
+	})
+}
+
+func (st *store) priceListBody() []byte {
+	return st.priceList.rebuild(func() (uint64, []byte) {
+		data, version := st.priceListSnapshot()
+		return version, encodeSuccessJSON(data)
+	})
+}
+
+func (st *store) tripListBody() []byte {
+	return st.tripList.rebuild(func() (uint64, []byte) {
+		data, version := st.tripListSnapshot()
+		return version, encodeSuccessJSON(data)
+	})
+}
+
+func (st *store) configListSnapshot() ([]configEntity, uint64) {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
 	data := make([]configEntity, 0, len(st.configOrder))
 	for _, key := range st.configOrder {
 		if item, ok := st.configs[key]; ok {
 			data = append(data, item)
 		}
 	}
-	st.configListJSON = encodeSuccessJSON(data)
+	return data, st.configList.version.Load()
 }
 
-func (st *store) rebuildStationList() {
+func (st *store) stationListSnapshot() ([]stationEntity, uint64) {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
 	data := make([]stationEntity, 0, len(st.stationOrder))
 	for _, key := range st.stationOrder {
 		if item, ok := st.stations[key]; ok {
 			data = append(data, item)
 		}
 	}
-	st.stationListJSON = encodeSuccessJSON(data)
+	return data, st.stationList.version.Load()
 }
 
-func (st *store) rebuildTrainList() {
+func (st *store) trainListSnapshot() ([]trainEntity, uint64) {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
 	data := make([]trainEntity, 0, len(st.trainOrder))
 	for _, key := range st.trainOrder {
 		if item, ok := st.trains[key]; ok {
 			data = append(data, item)
 		}
 	}
-	st.trainListJSON = encodeSuccessJSON(data)
+	return data, st.trainList.version.Load()
 }
 
-func (st *store) rebuildRouteList() {
+func (st *store) routeListSnapshot() ([]routeEntity, uint64) {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
 	data := make([]routeEntity, 0, len(st.routeOrder))
 	for _, key := range st.routeOrder {
 		if item, ok := st.routes[key]; ok {
 			data = append(data, item)
 		}
 	}
-	st.routeListJSON = encodeSuccessJSON(data)
+	return data, st.routeList.version.Load()
 }
 
-func (st *store) rebuildPriceList() {
+func (st *store) priceListSnapshot() ([]priceEntity, uint64) {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
 	data := make([]priceEntity, 0, len(st.priceOrder))
 	for _, key := range st.priceOrder {
 		if item, ok := st.prices[key]; ok {
 			data = append(data, item)
 		}
 	}
-	st.priceListJSON = encodeSuccessJSON(data)
+	return data, st.priceList.version.Load()
 }
 
-func (st *store) rebuildTripList() {
+func (st *store) tripListSnapshot() ([]tripEntity, uint64) {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
 	data := make([]tripEntity, 0, len(st.tripOrder))
 	for _, key := range st.tripOrder {
 		if item, ok := st.trips[key]; ok {
 			data = append(data, item)
 		}
 	}
-	st.tripListJSON = encodeSuccessJSON(data)
+	return data, st.tripList.version.Load()
 }
 
 func (st *store) rebuildRoutePair(pair string) {
