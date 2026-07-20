@@ -7,17 +7,34 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/http"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 )
 
 const listenAddr = "127.0.0.1:18080"
+
+const (
+	methodGet    = "GET"
+	methodPost   = "POST"
+	methodPut    = "PUT"
+	methodDelete = "DELETE"
+
+	statusOK                  = 200
+	statusCreated             = 201
+	statusBadRequest          = 400
+	statusNotFound            = 404
+	statusMethodNotAllowed    = 405
+	statusInternalServerError = 500
+
+	contentTypeJSON = "application/json; charset=utf-8"
+	contentTypeText = "text/plain; charset=utf-8"
+)
 
 type envelope struct {
 	Status int         `json:"status"`
@@ -132,6 +149,20 @@ type commitRequest struct {
 	done  chan error
 }
 
+type miniRequest struct {
+	method string
+	path   string
+	body   []byte
+	close  bool
+}
+
+type miniResponse struct {
+	status      int
+	contentType string
+	allow       string
+	body        []byte
+}
+
 type store struct {
 	mu       sync.RWMutex
 	commitMu sync.Mutex
@@ -174,13 +205,21 @@ func main() {
 	}
 	defer st.close()
 
-	server := &http.Server{
-		Addr:              listenAddr,
-		Handler:           st,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	ln, err := net.Listen("tcp", listenAddr)
+	if err != nil {
 		log.Fatalf("serve: %v", err)
+	}
+	defer ln.Close()
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			log.Printf("accept: %v", err)
+			continue
+		}
+		if tcp, ok := conn.(*net.TCPConn); ok {
+			_ = tcp.SetNoDelay(true)
+		}
+		go st.serveConn(conn)
 	}
 }
 
@@ -270,23 +309,117 @@ func (st *store) close() {
 	}
 }
 
-func (st *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	path := cleanPath(r.URL.Path)
+func (st *store) serveConn(conn net.Conn) {
+	defer conn.Close()
+	reader := bufio.NewReaderSize(conn, 4096)
+	writer := bufio.NewWriterSize(conn, 4096)
+	for {
+		req, err := readMiniRequest(reader)
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				_ = writeMiniResponse(writer, miniResponse{
+					status:      statusBadRequest,
+					contentType: contentTypeJSON,
+					body:        encodeEnvelopeJSON(0, err.Error(), nil),
+				}, true)
+			}
+			return
+		}
+		if err := writeMiniResponse(writer, st.dispatch(req), req.close); err != nil {
+			return
+		}
+		if req.close {
+			return
+		}
+	}
+}
+
+func readMiniRequest(reader *bufio.Reader) (miniRequest, error) {
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		return miniRequest{}, err
+	}
+	line = strings.TrimRight(line, "\r\n")
+	parts := strings.SplitN(line, " ", 3)
+	if len(parts) != 3 {
+		return miniRequest{}, errors.New("bad request line")
+	}
+	target := parts[1]
+	if query := strings.IndexByte(target, '?'); query >= 0 {
+		target = target[:query]
+	}
+	path, err := url.PathUnescape(target)
+	if err != nil {
+		path = target
+	}
+	req := miniRequest{
+		method: parts[0],
+		path:   cleanPath(path),
+	}
+	contentLength := 0
+	for {
+		headerLine, err := reader.ReadString('\n')
+		if err != nil {
+			return miniRequest{}, err
+		}
+		headerLine = strings.TrimRight(headerLine, "\r\n")
+		if headerLine == "" {
+			break
+		}
+		colon := strings.IndexByte(headerLine, ':')
+		if colon <= 0 {
+			continue
+		}
+		name := headerLine[:colon]
+		value := strings.TrimSpace(headerLine[colon+1:])
+		switch {
+		case strings.EqualFold(name, "Content-Length"):
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 0 {
+				return miniRequest{}, errors.New("invalid Content-Length")
+			}
+			contentLength = n
+		case strings.EqualFold(name, "Connection"):
+			if headerHasToken(value, "close") {
+				req.close = true
+			}
+		}
+	}
+	if contentLength > 0 {
+		req.body = make([]byte, contentLength)
+		if _, err := io.ReadFull(reader, req.body); err != nil {
+			return miniRequest{}, err
+		}
+	}
+	return req, nil
+}
+
+func headerHasToken(value, token string) bool {
+	for _, part := range strings.Split(value, ",") {
+		if strings.EqualFold(strings.TrimSpace(part), token) {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *store) dispatch(req miniRequest) miniResponse {
+	path := req.path
 	switch {
 	case strings.HasPrefix(path, "/api/v1/configservice"):
-		st.handleConfig(w, r, strings.TrimPrefix(path, "/api/v1/configservice"))
+		return st.handleConfig(req, strings.TrimPrefix(path, "/api/v1/configservice"))
 	case strings.HasPrefix(path, "/api/v1/stationservice"):
-		st.handleStation(w, r, strings.TrimPrefix(path, "/api/v1/stationservice"))
+		return st.handleStation(req, strings.TrimPrefix(path, "/api/v1/stationservice"))
 	case strings.HasPrefix(path, "/api/v1/trainservice"):
-		st.handleTrain(w, r, strings.TrimPrefix(path, "/api/v1/trainservice"))
+		return st.handleTrain(req, strings.TrimPrefix(path, "/api/v1/trainservice"))
 	case strings.HasPrefix(path, "/api/v1/routeservice"):
-		st.handleRoute(w, r, strings.TrimPrefix(path, "/api/v1/routeservice"))
+		return st.handleRoute(req, strings.TrimPrefix(path, "/api/v1/routeservice"))
 	case strings.HasPrefix(path, "/api/v1/priceservice"):
-		st.handlePrice(w, r, strings.TrimPrefix(path, "/api/v1/priceservice"))
+		return st.handlePrice(req, strings.TrimPrefix(path, "/api/v1/priceservice"))
 	case strings.HasPrefix(path, "/api/v1/travelservice"):
-		st.handleTravel(w, r, strings.TrimPrefix(path, "/api/v1/travelservice"))
+		return st.handleTravel(req, strings.TrimPrefix(path, "/api/v1/travelservice"))
 	default:
-		http.NotFound(w, r)
+		return notFoundResponse()
 	}
 }
 
@@ -300,236 +433,208 @@ func cleanPath(path string) string {
 	return path
 }
 
-func (st *store) handleConfig(w http.ResponseWriter, r *http.Request, path string) {
-	if r.Method == http.MethodGet && path == "/welcome" {
-		writeText(w, "Welcome to [ Config Service ] !")
-		return
+func (st *store) handleConfig(req miniRequest, path string) miniResponse {
+	if req.method == methodGet && path == "/welcome" {
+		return textResponse("Welcome to [ Config Service ] !")
 	}
 	if path == "/configs" {
-		switch r.Method {
-		case http.MethodGet:
-			writeCachedJSON(w, http.StatusOK, st.configListBody())
-		case http.MethodPost:
+		switch req.method {
+		case methodGet:
+			return cachedJSONResponse(statusOK, st.configListBody())
+		case methodPost:
 			var item configEntity
-			if !decodeBody(w, r, &item) {
-				return
+			if err := decodeBody(req.body, &item); err != nil {
+				return badRequestResponse(err)
 			}
 			if err := st.mutate("config", item.Name, item, func() { st.upsertConfig(item) }); err != nil {
-				writeError(w, err)
-				return
+				return errorResponse(err)
 			}
-			writeJSON(w, http.StatusCreated, 1, "Success", item)
-		case http.MethodPut:
+			return jsonResponse(statusCreated, 1, "Success", item)
+		case methodPut:
 			var item configEntity
-			if !decodeBody(w, r, &item) {
-				return
+			if err := decodeBody(req.body, &item); err != nil {
+				return badRequestResponse(err)
 			}
 			if err := st.mutate("config", item.Name, item, func() { st.upsertConfig(item) }); err != nil {
-				writeError(w, err)
-				return
+				return errorResponse(err)
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
+			return jsonResponse(statusOK, 1, "Success", item)
 		default:
-			methodNotAllowed(w, "GET, POST, PUT")
+			return methodNotAllowedResponse("GET, POST, PUT")
 		}
-		return
 	}
 	if strings.HasPrefix(path, "/configs/") {
 		name := strings.TrimPrefix(path, "/configs/")
-		switch r.Method {
-		case http.MethodGet:
+		switch req.method {
+		case methodGet:
 			st.mu.RLock()
 			item, ok := st.configs[name]
 			st.mu.RUnlock()
 			if !ok {
-				writeJSON(w, http.StatusOK, 0, "Not Found", nil)
-				return
+				return jsonResponse(statusOK, 0, "Not Found", nil)
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
-		case http.MethodDelete:
+			return jsonResponse(statusOK, 1, "Success", item)
+		case methodDelete:
 			if err := st.mutateDelete("config", name, func() { st.deleteConfig(name) }); err != nil {
-				writeError(w, err)
-				return
+				return errorResponse(err)
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", nil)
+			return jsonResponse(statusOK, 1, "Success", nil)
 		default:
-			methodNotAllowed(w, "GET, DELETE")
+			return methodNotAllowedResponse("GET, DELETE")
 		}
-		return
 	}
-	http.NotFound(w, r)
+	return notFoundResponse()
 }
 
-func (st *store) handleStation(w http.ResponseWriter, r *http.Request, path string) {
-	if r.Method == http.MethodGet && path == "/welcome" {
-		writeText(w, "Welcome to [ Station Service ] !")
-		return
+func (st *store) handleStation(req miniRequest, path string) miniResponse {
+	if req.method == methodGet && path == "/welcome" {
+		return textResponse("Welcome to [ Station Service ] !")
 	}
 	if path == "/stations" {
-		switch r.Method {
-		case http.MethodGet:
-			writeCachedJSON(w, http.StatusOK, st.stationListBody())
-		case http.MethodPost:
+		switch req.method {
+		case methodGet:
+			return cachedJSONResponse(statusOK, st.stationListBody())
+		case methodPost:
 			var item stationEntity
-			if !decodeBody(w, r, &item) {
-				return
+			if err := decodeBody(req.body, &item); err != nil {
+				return badRequestResponse(err)
 			}
 			if err := st.mutate("station", item.ID, item, func() { st.upsertStation(item) }); err != nil {
-				writeError(w, err)
-				return
+				return errorResponse(err)
 			}
-			writeJSON(w, http.StatusCreated, 1, "Success", item)
-		case http.MethodPut:
+			return jsonResponse(statusCreated, 1, "Success", item)
+		case methodPut:
 			var item stationEntity
-			if !decodeBody(w, r, &item) {
-				return
+			if err := decodeBody(req.body, &item); err != nil {
+				return badRequestResponse(err)
 			}
 			if err := st.mutate("station", item.ID, item, func() { st.upsertStation(item) }); err != nil {
-				writeError(w, err)
-				return
+				return errorResponse(err)
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
-		case http.MethodDelete:
+			return jsonResponse(statusOK, 1, "Success", item)
+		case methodDelete:
 			var item stationEntity
-			if !decodeBody(w, r, &item) {
-				return
+			if err := decodeBody(req.body, &item); err != nil {
+				return badRequestResponse(err)
 			}
 			if err := st.mutateDelete("station", item.ID, func() { st.deleteStation(item.ID) }); err != nil {
-				writeError(w, err)
-				return
+				return errorResponse(err)
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", nil)
+			return jsonResponse(statusOK, 1, "Success", nil)
 		default:
-			methodNotAllowed(w, "GET, POST, PUT, DELETE")
+			return methodNotAllowedResponse("GET, POST, PUT, DELETE")
 		}
-		return
 	}
-	if r.Method == http.MethodGet && strings.HasPrefix(path, "/stations/name/") {
+	if req.method == methodGet && strings.HasPrefix(path, "/stations/name/") {
 		id := strings.TrimPrefix(path, "/stations/name/")
 		st.mu.RLock()
 		item, ok := st.stations[id]
 		st.mu.RUnlock()
 		if !ok {
-			writeJSON(w, http.StatusOK, 0, "Not Found", nil)
-			return
+			return jsonResponse(statusOK, 0, "Not Found", nil)
 		}
-		writeJSON(w, http.StatusOK, 1, "Success", item.Name)
-		return
+		return jsonResponse(statusOK, 1, "Success", item.Name)
 	}
-	if r.Method == http.MethodGet && strings.HasPrefix(path, "/stations/id/") {
+	if req.method == methodGet && strings.HasPrefix(path, "/stations/id/") {
 		name := strings.TrimPrefix(path, "/stations/id/")
 		st.mu.RLock()
 		id, ok := st.stationByName[name]
 		st.mu.RUnlock()
 		if !ok {
-			writeJSON(w, http.StatusOK, 0, "Not Found", nil)
-			return
+			return jsonResponse(statusOK, 0, "Not Found", nil)
 		}
-		writeJSON(w, http.StatusOK, 1, "Success", id)
-		return
+		return jsonResponse(statusOK, 1, "Success", id)
 	}
-	http.NotFound(w, r)
+	return notFoundResponse()
 }
 
-func (st *store) handleTrain(w http.ResponseWriter, r *http.Request, path string) {
-	if r.Method == http.MethodGet && path == "/trains/welcome" {
-		writeText(w, "Welcome to [ Train Service ] !")
-		return
+func (st *store) handleTrain(req miniRequest, path string) miniResponse {
+	if req.method == methodGet && path == "/trains/welcome" {
+		return textResponse("Welcome to [ Train Service ] !")
 	}
 	if path == "/trains" {
-		switch r.Method {
-		case http.MethodGet:
-			writeCachedJSON(w, http.StatusOK, st.trainListBody())
-		case http.MethodPost, http.MethodPut:
+		switch req.method {
+		case methodGet:
+			return cachedJSONResponse(statusOK, st.trainListBody())
+		case methodPost, methodPut:
 			var item trainEntity
-			if !decodeBody(w, r, &item) {
-				return
+			if err := decodeBody(req.body, &item); err != nil {
+				return badRequestResponse(err)
 			}
 			if err := st.mutate("train", item.ID, item, func() { st.upsertTrain(item) }); err != nil {
-				writeError(w, err)
-				return
+				return errorResponse(err)
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
+			return jsonResponse(statusOK, 1, "Success", item)
 		default:
-			methodNotAllowed(w, "GET, POST, PUT")
+			return methodNotAllowedResponse("GET, POST, PUT")
 		}
-		return
 	}
 	if strings.HasPrefix(path, "/trains/") {
 		id := strings.TrimPrefix(path, "/trains/")
-		switch r.Method {
-		case http.MethodGet:
+		switch req.method {
+		case methodGet:
 			st.mu.RLock()
 			item, ok := st.trains[id]
 			st.mu.RUnlock()
 			if !ok {
-				writeJSON(w, http.StatusOK, 0, "Not Found", nil)
-				return
+				return jsonResponse(statusOK, 0, "Not Found", nil)
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
-		case http.MethodDelete:
+			return jsonResponse(statusOK, 1, "Success", item)
+		case methodDelete:
 			if err := st.mutateDelete("train", id, func() { st.deleteTrain(id) }); err != nil {
-				writeError(w, err)
-				return
+				return errorResponse(err)
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", nil)
+			return jsonResponse(statusOK, 1, "Success", nil)
 		default:
-			methodNotAllowed(w, "GET, DELETE")
+			return methodNotAllowedResponse("GET, DELETE")
 		}
-		return
 	}
-	http.NotFound(w, r)
+	return notFoundResponse()
 }
 
-func (st *store) handleRoute(w http.ResponseWriter, r *http.Request, path string) {
-	if r.Method == http.MethodGet && path == "/welcome" {
-		writeText(w, "Welcome to [ Route Service ] !")
-		return
+func (st *store) handleRoute(req miniRequest, path string) miniResponse {
+	if req.method == methodGet && path == "/welcome" {
+		return textResponse("Welcome to [ Route Service ] !")
 	}
 	if path == "/routes" {
-		switch r.Method {
-		case http.MethodGet:
-			writeCachedJSON(w, http.StatusOK, st.routeListBody())
-		case http.MethodPost:
+		switch req.method {
+		case methodGet:
+			return cachedJSONResponse(statusOK, st.routeListBody())
+		case methodPost:
 			var input routeWrite
-			if !decodeBody(w, r, &input) {
-				return
+			if err := decodeBody(req.body, &input); err != nil {
+				return badRequestResponse(err)
 			}
 			item, err := normalizeRoute(input)
 			if err != nil {
-				writeBadRequest(w, err)
-				return
+				return badRequestResponse(err)
 			}
 			if err := st.mutate("route", item.ID, item, func() { st.upsertRoute(item) }); err != nil {
-				writeError(w, err)
-				return
+				return errorResponse(err)
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
+			return jsonResponse(statusOK, 1, "Success", item)
 		default:
-			methodNotAllowed(w, "GET, POST")
+			return methodNotAllowedResponse("GET, POST")
 		}
-		return
 	}
 	if strings.HasPrefix(path, "/routes/") {
 		parts := strings.Split(strings.TrimPrefix(path, "/routes/"), "/")
 		switch {
-		case r.Method == http.MethodGet && len(parts) == 1:
+		case req.method == methodGet && len(parts) == 1:
 			st.mu.RLock()
 			item, ok := st.routes[parts[0]]
 			st.mu.RUnlock()
 			if !ok {
-				writeJSON(w, http.StatusOK, 0, "Not Found", nil)
-				return
+				return jsonResponse(statusOK, 0, "Not Found", nil)
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
-		case r.Method == http.MethodDelete && len(parts) == 1:
+			return jsonResponse(statusOK, 1, "Success", item)
+		case req.method == methodDelete && len(parts) == 1:
 			id := parts[0]
 			if err := st.mutateDelete("route", id, func() { st.deleteRoute(id) }); err != nil {
-				writeError(w, err)
-				return
+				return errorResponse(err)
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", nil)
-		case r.Method == http.MethodGet && len(parts) == 2:
+			return jsonResponse(statusOK, 1, "Success", nil)
+		case req.method == methodGet && len(parts) == 2:
 			start, terminal := parts[0], parts[1]
 			st.mu.RLock()
 			ids := st.routeByPair[routePairKey(start, terminal)]
@@ -540,161 +645,139 @@ func (st *store) handleRoute(w http.ResponseWriter, r *http.Request, path string
 				}
 			}
 			st.mu.RUnlock()
-			writeJSON(w, http.StatusOK, 1, "Success", data)
+			return jsonResponse(statusOK, 1, "Success", data)
 		default:
-			methodNotAllowed(w, "GET, DELETE")
+			return methodNotAllowedResponse("GET, DELETE")
 		}
-		return
 	}
-	http.NotFound(w, r)
+	return notFoundResponse()
 }
 
-func (st *store) handlePrice(w http.ResponseWriter, r *http.Request, path string) {
-	if r.Method == http.MethodGet && path == "/prices/welcome" {
-		writeText(w, "Welcome to [ Price Service ] !")
-		return
+func (st *store) handlePrice(req miniRequest, path string) miniResponse {
+	if req.method == methodGet && path == "/prices/welcome" {
+		return textResponse("Welcome to [ Price Service ] !")
 	}
 	if path == "/prices" {
-		switch r.Method {
-		case http.MethodGet:
-			writeCachedJSON(w, http.StatusOK, st.priceListBody())
-		case http.MethodPost:
+		switch req.method {
+		case methodGet:
+			return cachedJSONResponse(statusOK, st.priceListBody())
+		case methodPost:
 			var item priceEntity
-			if !decodeBody(w, r, &item) {
-				return
+			if err := decodeBody(req.body, &item); err != nil {
+				return badRequestResponse(err)
 			}
 			if err := st.mutate("price", item.ID, item, func() { st.upsertPrice(item) }); err != nil {
-				writeError(w, err)
-				return
+				return errorResponse(err)
 			}
-			writeJSON(w, http.StatusCreated, 1, "Success", item)
-		case http.MethodPut:
+			return jsonResponse(statusCreated, 1, "Success", item)
+		case methodPut:
 			var item priceEntity
-			if !decodeBody(w, r, &item) {
-				return
+			if err := decodeBody(req.body, &item); err != nil {
+				return badRequestResponse(err)
 			}
 			if err := st.mutate("price", item.ID, item, func() { st.upsertPrice(item) }); err != nil {
-				writeError(w, err)
-				return
+				return errorResponse(err)
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
-		case http.MethodDelete:
+			return jsonResponse(statusOK, 1, "Success", item)
+		case methodDelete:
 			var item priceEntity
-			if !decodeBody(w, r, &item) {
-				return
+			if err := decodeBody(req.body, &item); err != nil {
+				return badRequestResponse(err)
 			}
 			key := item.ID
 			if key == "" {
 				key = priceIndexKey(item.RouteID, item.TrainType)
 			}
 			if err := st.mutateDelete("price", key, func() { st.deletePrice(item) }); err != nil {
-				writeError(w, err)
-				return
+				return errorResponse(err)
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", nil)
+			return jsonResponse(statusOK, 1, "Success", nil)
 		default:
-			methodNotAllowed(w, "GET, POST, PUT, DELETE")
+			return methodNotAllowedResponse("GET, POST, PUT, DELETE")
 		}
-		return
 	}
-	if r.Method == http.MethodGet && strings.HasPrefix(path, "/prices/") {
+	if req.method == methodGet && strings.HasPrefix(path, "/prices/") {
 		parts := strings.Split(strings.TrimPrefix(path, "/prices/"), "/")
 		if len(parts) != 2 {
-			http.NotFound(w, r)
-			return
+			return notFoundResponse()
 		}
 		st.mu.RLock()
 		id, ok := st.priceByRouteTrain[priceIndexKey(parts[0], parts[1])]
 		item, itemOK := st.prices[id]
 		st.mu.RUnlock()
 		if !ok || !itemOK {
-			writeJSON(w, http.StatusOK, 0, "Not Found", nil)
-			return
+			return jsonResponse(statusOK, 0, "Not Found", nil)
 		}
-		writeJSON(w, http.StatusOK, 1, "Success", item)
-		return
+		return jsonResponse(statusOK, 1, "Success", item)
 	}
-	http.NotFound(w, r)
+	return notFoundResponse()
 }
 
-func (st *store) handleTravel(w http.ResponseWriter, r *http.Request, path string) {
-	if r.Method == http.MethodGet && path == "/welcome" {
-		writeText(w, "Welcome to [ Travel Service ] !")
-		return
+func (st *store) handleTravel(req miniRequest, path string) miniResponse {
+	if req.method == methodGet && path == "/welcome" {
+		return textResponse("Welcome to [ Travel Service ] !")
 	}
 	if path == "/trips" {
-		switch r.Method {
-		case http.MethodGet:
-			writeCachedJSON(w, http.StatusOK, st.tripListBody())
-		case http.MethodPost:
-			item, ok := decodeTrip(w, r)
-			if !ok {
-				return
+		switch req.method {
+		case methodGet:
+			return cachedJSONResponse(statusOK, st.tripListBody())
+		case methodPost:
+			item, err := decodeTrip(req.body)
+			if err != nil {
+				return badRequestResponse(err)
 			}
 			if err := st.mutate("travel", tripKey(item.TripID), item, func() { st.upsertTrip(item) }); err != nil {
-				writeError(w, err)
-				return
+				return errorResponse(err)
 			}
-			writeJSON(w, http.StatusCreated, 1, "Success", item)
-		case http.MethodPut:
-			item, ok := decodeTrip(w, r)
-			if !ok {
-				return
+			return jsonResponse(statusCreated, 1, "Success", item)
+		case methodPut:
+			item, err := decodeTrip(req.body)
+			if err != nil {
+				return badRequestResponse(err)
 			}
 			if err := st.mutate("travel", tripKey(item.TripID), item, func() { st.upsertTrip(item) }); err != nil {
-				writeError(w, err)
-				return
+				return errorResponse(err)
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
+			return jsonResponse(statusOK, 1, "Success", item)
 		default:
-			methodNotAllowed(w, "GET, POST, PUT")
+			return methodNotAllowedResponse("GET, POST, PUT")
 		}
-		return
 	}
 	if strings.HasPrefix(path, "/trips/") {
 		key := strings.TrimPrefix(path, "/trips/")
-		switch r.Method {
-		case http.MethodGet:
+		switch req.method {
+		case methodGet:
 			st.mu.RLock()
 			item, ok := st.trips[key]
 			st.mu.RUnlock()
 			if !ok {
-				writeJSON(w, http.StatusOK, 0, "Not Found", nil)
-				return
+				return jsonResponse(statusOK, 0, "Not Found", nil)
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", item)
-		case http.MethodDelete:
+			return jsonResponse(statusOK, 1, "Success", item)
+		case methodDelete:
 			if err := st.mutateDelete("travel", key, func() { st.deleteTrip(key) }); err != nil {
-				writeError(w, err)
-				return
+				return errorResponse(err)
 			}
-			writeJSON(w, http.StatusOK, 1, "Success", nil)
+			return jsonResponse(statusOK, 1, "Success", nil)
 		default:
-			methodNotAllowed(w, "GET, DELETE")
+			return methodNotAllowedResponse("GET, DELETE")
 		}
-		return
 	}
-	http.NotFound(w, r)
+	return notFoundResponse()
 }
 
-func decodeBody(w http.ResponseWriter, r *http.Request, target interface{}) bool {
-	defer r.Body.Close()
-	if err := json.NewDecoder(r.Body).Decode(target); err != nil {
-		writeBadRequest(w, err)
-		return false
-	}
-	return true
+func decodeBody(body []byte, target interface{}) error {
+	return json.Unmarshal(body, target)
 }
 
-func decodeTrip(w http.ResponseWriter, r *http.Request) (tripEntity, bool) {
+func decodeTrip(body []byte) (tripEntity, error) {
 	var input tripWrite
-	if !decodeBody(w, r, &input) {
-		return tripEntity{}, false
+	if err := decodeBody(body, &input); err != nil {
+		return tripEntity{}, err
 	}
 	id, err := parseTripID(input.TripID)
 	if err != nil {
-		writeBadRequest(w, err)
-		return tripEntity{}, false
+		return tripEntity{}, err
 	}
 	return tripEntity{
 		TripID:            id,
@@ -705,7 +788,7 @@ func decodeTrip(w http.ResponseWriter, r *http.Request) (tripEntity, bool) {
 		StationsID:        input.StationsID,
 		TerminalStationID: input.TerminalStationID,
 		EndTime:           input.EndTime,
-	}, true
+	}, nil
 }
 
 func parseTripID(raw json.RawMessage) (tripID, error) {
@@ -1251,46 +1334,107 @@ func removeKey(keys []string, key string) []string {
 	return keys
 }
 
-func writeText(w http.ResponseWriter, body string) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(body))
-}
-
-func writeJSON(w http.ResponseWriter, statusCode int, appStatus int, msg string, data interface{}) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(statusCode)
-	_ = json.NewEncoder(w).Encode(envelope{Status: appStatus, Msg: msg, Data: data})
-}
-
-func writeCachedJSON(w http.ResponseWriter, statusCode int, body []byte) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(statusCode)
-	_, _ = w.Write(body)
-}
-
 func encodeSuccessJSON(data interface{}) []byte {
-	body, err := json.Marshal(envelope{Status: 1, Msg: "Success", Data: data})
+	return encodeEnvelopeJSON(1, "Success", data)
+}
+
+func encodeEnvelopeJSON(appStatus int, msg string, data interface{}) []byte {
+	body, err := json.Marshal(envelope{Status: appStatus, Msg: msg, Data: data})
 	if err != nil {
 		panic(err)
 	}
 	return append(body, '\n')
 }
 
-func writeBadRequest(w http.ResponseWriter, err error) {
-	writeJSON(w, http.StatusBadRequest, 0, err.Error(), nil)
+func textResponse(body string) miniResponse {
+	return miniResponse{status: statusOK, contentType: contentTypeText, body: []byte(body)}
 }
 
-func writeError(w http.ResponseWriter, err error) {
-	writeJSON(w, http.StatusInternalServerError, 0, err.Error(), nil)
+func jsonResponse(statusCode int, appStatus int, msg string, data interface{}) miniResponse {
+	return miniResponse{
+		status:      statusCode,
+		contentType: contentTypeJSON,
+		body:        encodeEnvelopeJSON(appStatus, msg, data),
+	}
 }
 
-func methodNotAllowed(w http.ResponseWriter, allow string) {
-	w.Header().Set("Allow", allow)
-	writeJSON(w, http.StatusMethodNotAllowed, 0, "Method Not Allowed", nil)
+func cachedJSONResponse(statusCode int, body []byte) miniResponse {
+	return miniResponse{status: statusCode, contentType: contentTypeJSON, body: body}
+}
+
+func badRequestResponse(err error) miniResponse {
+	return jsonResponse(statusBadRequest, 0, err.Error(), nil)
+}
+
+func errorResponse(err error) miniResponse {
+	return jsonResponse(statusInternalServerError, 0, err.Error(), nil)
+}
+
+func methodNotAllowedResponse(allow string) miniResponse {
+	resp := jsonResponse(statusMethodNotAllowed, 0, "Method Not Allowed", nil)
+	resp.allow = allow
+	return resp
+}
+
+func notFoundResponse() miniResponse {
+	return miniResponse{
+		status:      statusNotFound,
+		contentType: contentTypeText,
+		body:        []byte("404 page not found\n"),
+	}
+}
+
+func writeMiniResponse(writer *bufio.Writer, resp miniResponse, closeConn bool) error {
+	if resp.contentType == "" {
+		resp.contentType = contentTypeJSON
+	}
+	header := make([]byte, 0, 160+len(resp.contentType)+len(resp.allow))
+	header = append(header, "HTTP/1.1 "...)
+	header = strconv.AppendInt(header, int64(resp.status), 10)
+	header = append(header, ' ')
+	header = append(header, statusText(resp.status)...)
+	header = append(header, "\r\nContent-Type: "...)
+	header = append(header, resp.contentType...)
+	header = append(header, "\r\nCache-Control: no-store\r\nContent-Length: "...)
+	header = strconv.AppendInt(header, int64(len(resp.body)), 10)
+	header = append(header, "\r\n"...)
+	if resp.allow != "" {
+		header = append(header, "Allow: "...)
+		header = append(header, resp.allow...)
+		header = append(header, "\r\n"...)
+	}
+	if closeConn {
+		header = append(header, "Connection: close\r\n"...)
+	}
+	header = append(header, "\r\n"...)
+	if _, err := writer.Write(header); err != nil {
+		return err
+	}
+	if len(resp.body) > 0 {
+		if _, err := writer.Write(resp.body); err != nil {
+			return err
+		}
+	}
+	return writer.Flush()
+}
+
+func statusText(status int) string {
+	switch status {
+	case statusOK:
+		return "OK"
+	case statusCreated:
+		return "Created"
+	case statusBadRequest:
+		return "Bad Request"
+	case statusNotFound:
+		return "Not Found"
+	case statusMethodNotAllowed:
+		return "Method Not Allowed"
+	case statusInternalServerError:
+		return "Internal Server Error"
+	default:
+		return "Status"
+	}
 }
 
 const seedCatalogJSON = `{

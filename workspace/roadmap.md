@@ -69,10 +69,11 @@ acceptance"); read it before parking or abandoning.
 ## Major
 
 - **M1 Stateful contract-complete monolith** — `done` (rounds spent: 1). Why: Round 1 replaced the static responder with a correct stateful Go monolith; checker passed exact seed catalog, randomized graph mutations, secondary lookups, crash recovery, and persistent HTTP/1.1, with benchmark `valid=true` and zero failed operations.
-- **M2 Hot-path in-memory indexes and preencoded reads** — `in_progress` (rounds spent: 2). Why: Round 3 added preencoded list envelopes and a route-pair index and passed correctness/static checks, but the framework score regressed to 5965.121857505902 vs the Round 2 best of 6636.764938674584. Treat this as an implementation issue, not an abandoned direction: the current eager cache rebuilds JSON inside every upsert/delete while holding `store.mu`, so mixed update/list traffic can pay full-list marshal cost on mutation paths and block concurrent reads. Next slice should keep cached read benefits while moving list encoding off the mutation write-lock path and serving stable cached bytes lock-free when clean.
-- **M3 Low-overhead HTTP keep-alive parser/response writer for stateful paths** — `todo`. Why: the benchmark uses high concurrency over persistent HTTP/1.1; avoiding net/http overhead or unnecessary per-request allocations can raise successful logical ops/sec after semantics stabilize.
+- **M2 Hot-path in-memory indexes and preencoded reads** — `done` (rounds spent: 3). Why: Round 4 fixed the Round 3 regression mechanism by changing eager mutation-time list JSON rebuilds into dirty/version invalidation plus atomic cached bytes, while preserving the route-pair index; Round 6 retained this design and the framework score reached 8478.719935132802 with correctness passing.
+- **M3 Low-overhead HTTP keep-alive parser/response writer for stateful paths** — `in_progress` (rounds spent: 1). Why: the benchmark uses 256-way persistent HTTP/1.1 traffic and the remaining code still pays `net/http` request parsing, header map, `ResponseWriter`, and `json.Encoder` response overhead on every stateful path; a contract-specific parser/writer should reduce per-request CPU and allocations after semantics stabilized.
 - **M4 Persistence write-path tuning** — `done` (rounds spent: 1). Why: Round 2 moved append+fsync behind a separate `logMu` and applies mutations only after durable write, removing disk flush latency from `store.mu` while preserving serialized commit order and crash recovery; checker passed and framework score improved to 6636.764938674584 successful logical ops/sec.
 - **M5 Contention and allocation reduction under benchmark mix** — `todo`. Why: after functional indexing and persistence, split locks/shards/object pooling can reduce p95/p99 latency for concurrent updates and list reads.
+- **M6 Ordered group commit for durable mutations** — `done` (rounds spent: 1). Why: Round 6 replaced one-`Sync()`-per-mutation persistence with an ordered batch writer that appends multiple JSONL records and performs one `logFile.Sync()` per batch, then applies in order before acknowledging; framework correctness passed and score improved to 8478.719935132802.
 
 ## Minor
 
@@ -81,7 +82,9 @@ acceptance"); read it before parking or abandoning.
 ## Done
 
 - **M1 Stateful contract-complete monolith** — Round 1 checker and framework benchmark passed; baseline score 5332.562530420736 successful logical ops/sec.
+- **M2 Hot-path in-memory indexes and preencoded reads** — Round 4 corrected list-cache invalidation/rebuild mechanics; clean list GETs serve atomic preencoded bytes without `store.mu`, dirty rebuilds snapshot consistently, and route-pair lookups use a maintained index.
 - **M4 Persistence write-path tuning** — Round 2 checker passed; framework benchmark passed with `valid=true`, zero failed operations, and score 6636.764938674584 successful logical ops/sec. Implementer/judge local runs also showed higher scores, confirming this was a real bottleneck.
+- **M6 Ordered group commit for durable mutations** — Round 6 checker passed; framework benchmark passed with `valid=true`, zero failed operations, and score 8478.719935132802 successful logical ops/sec. The durable acknowledgement contract is preserved by applying each synced batch before releasing callers.
 
 ## Parked
 

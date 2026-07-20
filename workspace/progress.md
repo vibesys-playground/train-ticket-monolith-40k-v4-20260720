@@ -186,6 +186,14 @@ __VIBESYS_FRAMEWORK_BENCHMARK_JSON__
 
 __VIBESYS_FRAMEWORK_BENCHMARK_JSON_END__
 
+## Round 6 — Implementer
+
+### Summary
+Replaced the `net/http` serving layer in `cmd/candidate/main.go` with a custom HTTP/1.1 TCP listener. The candidate now accepts connections with `net.Listen`, runs a lightweight per-connection keep-alive loop, parses request lines, paths, headers, `Content-Length`, `Connection: close`, and body bytes directly, dispatches only the six contracted service surfaces, and writes fixed-`Content-Length` responses with explicit status, content type, no-store cache control, and `Allow` headers where applicable. Existing store, mutation, group-commit persistence, replay format, indexes, list caches, seed data, entity semantics, ordering, response envelopes, welcome text bodies, and newline behavior were preserved. Removed `http.Server`, `ListenAndServe`, `http.Request`, `http.ResponseWriter`, and `json.Encoder` from the candidate serving path.
+
+### Expected Behavior
+`./run.sh` starts the service on `127.0.0.1:18080`; HTTP/1.1 connections remain persistent by default and close when the request includes `Connection: close`. Verification passed: `PATH=/usr/local/go/bin:$PATH /usr/local/go/bin/go test ./...`, `PATH=/usr/local/go/bin:$PATH ./accuracy_checker/run.sh` returned `valid=true` with all required properties true, and `PATH=/usr/local/go/bin:$PATH ./benchmark/run.sh` returned `valid=true`, zero failed operations, and `successful_logical_operations_per_second=9634.314912522756`.
+
 ## Round 5 — Implementer
 
 ### Summary
@@ -925,4 +933,32 @@ __VIBESYS_FRAMEWORK_BENCHMARK_JSON__
 }
 
 __VIBESYS_FRAMEWORK_BENCHMARK_JSON_END__
+
+## Round 7 — Orchestrator (pre-round)
+- **need_profile**: True
+- **profile_focus**: Profile current Round 6 code under the benchmark with CPU, mutex/block, allocation, and syscall/fsync visibility; focus on net/http overhead, JSON marshal/unmarshal on point read/mutation paths, commit writer batch/fsync wait, and any store/list-cache lock contention.
+- **reasoning**: After group commit, correctness passes but the framework score is below the judge run and the next bottleneck is no longer obvious from static inspection alone. A fresh profile will separate benchmark variance from real remaining limits before choosing between HTTP rewrite, serialization caching, or lock/contention work.
+
+## Round 7 orchestrator plan
+
+Active Major: **M3 Low-overhead HTTP keep-alive parser/response writer for stateful paths**.
+
+Task: Replace the `net/http` serving layer in `cmd/candidate/main.go` with a minimal contract-specific HTTP/1.1 keep-alive server while reusing the existing store, mutation, persistence, index, and list-cache logic. Implement a `net.Listen` accept loop with one lightweight per-connection loop that parses request line, path, headers, `Content-Length`, and JSON body bytes only as needed for the routes in `CANDIDATE_CONTRACT.md`; HTTP/1.1 connections should remain persistent by default and honor `Connection: close`. Dispatch only the six contracted service surfaces and preserve all observable response behavior: status codes, `Content-Type`, `Cache-Control: no-store`, `Allow` headers for method-not-allowed responses, exact welcome text bodies, Train Ticket JSON envelopes, list ordering, point/secondary lookup semantics, mutation response bodies, and trailing newline behavior. Responses should be written with fixed `Content-Length` and prebuilt status/header bytes where practical, avoiding `http.Server`, `http.Request`, `http.ResponseWriter`, per-request header maps, and `json.Encoder` in the hot serving path. Do not change the persistence format, seeded data, route/index semantics, or add external services or evaluator/benchmark-specific branches.
+
+Pass criteria: The accuracy checker must still pass, including exact_seed_catalog, strict_entity_schemas, read_your_write, updates_visible, deletes_visible, cross_entity_graph, crash_recovery, and persistent_http. The standard benchmark sanity run must report `valid=true`, zero failed logical operations, and `successful_logical_operations_per_second` above the Round 6 framework best of 8478.719935132802 in at least one normal run. Static inspection of implementer-authored Go files should show that contracted HTTP traffic is served by the custom listener/parser/writer rather than `net/http` server machinery (`http.Server`, `ListenAndServe`, `http.Request`, or `http.ResponseWriter`), while still avoiding hardcoded random namespaces, evaluator/client detection, prerecorded responses, and external database/service dependencies.
+
+Reasoning: Roadmap is updated: M2 and M6 are now done, and M3 is the next active Major. After lazy list caches and ordered group commit, the remaining per-request overhead is plausibly dominated by generic `net/http` parsing/dispatch/response abstractions and JSON response encoding on a benchmark that issues many persistent HTTP requests per logical operation. A contract-specific HTTP loop is a round-sized structural change with a clear path to lower CPU, allocations, and p95/p99 latency without changing state semantics.
+## Round 7 — Orchestrator (plan)
+- **reasoning**: Roadmap is updated: M2 and M6 are now done, and M3 is the next active Major. After lazy list caches and ordered group commit, the remaining per-request overhead is plausibly dominated by generic `net/http` parsing/dispatch/response abstractions and JSON response encoding on a benchmark that issues many persistent HTTP requests per logical operation. A contract-specific HTTP loop is a round-sized structural change with a clear path to lower CPU, allocations, and p95/p99 latency without changing state semantics.
+
+### Task
+Replace the `net/http` serving layer in `cmd/candidate/main.go` with a minimal contract-specific HTTP/1.1 keep-alive server while reusing the existing store, mutation, persistence, index, and list-cache logic. Implement a `net.Listen` accept loop with one lightweight per-connection loop that parses request line, path, headers, `Content-Length`, and JSON body bytes only as needed for the routes in `CANDIDATE_CONTRACT.md`; HTTP/1.1 connections should remain persistent by default and honor `Connection: close`. Dispatch only the six contracted service surfaces and preserve all observable response behavior: status codes, `Content-Type`, `Cache-Control: no-store`, `Allow` headers for method-not-allowed responses, exact welcome text bodies, Train Ticket JSON envelopes, list ordering, point/secondary lookup semantics, mutation response bodies, and trailing newline behavior. Responses should be written with fixed `Content-Length` and prebuilt status/header bytes where practical, avoiding `http.Server`, `http.Request`, `http.ResponseWriter`, per-request header maps, and `json.Encoder` in the hot serving path. Do not change the persistence format, seeded data, route/index semantics, or add external services or evaluator/benchmark-specific branches.
+
+### Pass criteria
+The accuracy checker must still pass, including exact_seed_catalog, strict_entity_schemas, read_your_write, updates_visible, deletes_visible, cross_entity_graph, crash_recovery, and persistent_http. The standard benchmark sanity run must report `valid=true`, zero failed logical operations, and `successful_logical_operations_per_second` above the Round 6 framework best of 8478.719935132802 in at least one normal run. Static inspection of implementer-authored Go files should show that contracted HTTP traffic is served by the custom listener/parser/writer rather than `net/http` server machinery (`http.Server`, `ListenAndServe`, `http.Request`, or `http.ResponseWriter`), while still avoiding hardcoded random namespaces, evaluator/client detection, prerecorded responses, and external database/service dependencies.
+## Round 7 — Implementer (attempt 1)
+- **expected_behavior**: `./run.sh` starts the service on `127.0.0.1:18080`; HTTP/1.1 connections remain persistent by default and close when the request includes `Connection: close`. Verification passed: `/usr/local/go/bin/go test ./...`, `./accuracy_checker/run.sh` returned `valid=true` with all required properties true, and `./benchmark/run.sh` returned `valid=true`, zero failed operations, and `successful_logical_operations_per_second=9634.314912522756`.
+
+### Summary
+Replaced the `net/http` serving layer in `cmd/candidate/main.go` with a custom HTTP/1.1 TCP listener/parser/writer. The service now uses `net.Listen`, a lightweight per-connection keep-alive loop, direct parsing of request line/path/headers/Content-Length/body, direct `Connection: close` handling, and fixed-Content-Length response writes with explicit status, content type, `Cache-Control: no-store`, and `Allow` headers. Existing store, mutation, group-commit persistence, replay format, indexes, list caches, seed data, entity semantics, list ordering, response envelopes, welcome text bodies, and newline behavior were preserved. Appended the progress note to `progress.md`.
 
