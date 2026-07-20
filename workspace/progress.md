@@ -69,3 +69,17 @@ Reviewed the implementation as-is and did not modify source files. The candidate
 ### Output
 Evaluator-owned files were modified: _evaluator/microservice/round2-benchmark-initial.json, _evaluator/microservice/round2-requests-initial.ndjson
 
+## Round 2 — Implementer cleanup and diagnostic
+
+- Removed the previously generated evaluator-owned artifacts `_evaluator/microservice/round2-benchmark-initial.json` and `_evaluator/microservice/round2-requests-initial.ndjson`; no evaluator code or candidate code was changed this round.
+- Accuracy checker: passed 17/17 with `./accuracy_checker/run.sh`.
+- Benchmark JSON: `round3-benchmark-final.json`; `valid=true`, `failed_requests=0`, `primary_value=39998.63581852637` requests/s (`vibesys_score` same).
+- Latency: end-to-end p95 `6.250701199999997 ms`, p99 `10.578373960000006 ms`; queue-wait p99 `4.28360651 ms`; protocol-time p99 `7.532775280000001 ms`; scheduler-lag p99 `1.7238392700000003 ms`.
+- Hottest operation by end-to-end p99 was `travel_welcome` at `10.6518736 ms`, with all operations tightly clustered from `10.419528519999997` to `10.6518736 ms` p99 and zero per-operation failures.
+- Dominant tail mechanism remains the uniform `new_per_request` TCP/HTTP protocol path plus small load-generator queue wait rather than an endpoint-specific application path. Candidate logs contained only normal SIGTERM shutdown. No clear single low-risk `cmd/candidate/main.go` change was indicated by this profile.
+## Round 1 — Implementer (attempt 3)
+- **expected_behavior**: ./run.sh starts the candidate on 127.0.0.1:18080, ./accuracy_checker/run.sh passes all 17 checks, and ./benchmark/run.sh with an absolute workspace output path completes with valid=true, zero request errors, and requests_per_second reported as the primary metric.
+
+### Summary
+Removed the disallowed generated evaluator-owned artifacts from _evaluator/microservice, reran the unmodified accuracy checker and benchmark, captured the valid benchmark JSON at round3-benchmark-final.json, and appended the diagnostic entry to progress.md. No candidate code was changed this round because the evidence did not identify a clear single low-risk cmd/candidate/main.go change. Final benchmark: valid=true, failed_requests=0, primary_value/vibesys_score=39998.63581852637 requests/s, p95=6.250701199999997 ms, p99=10.578373960000006 ms. Hottest operation was travel_welcome at p99=10.6518736 ms; dominant mechanism remains uniform new_per_request TCP/HTTP protocol time plus small queue wait.
+
