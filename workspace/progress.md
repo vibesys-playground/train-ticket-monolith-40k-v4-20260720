@@ -94,3 +94,30 @@ Required correctness passed: ./accuracy_checker/run.sh exited 0 with 17 passed a
 ### Feedback
 
 
+## Round 1 — Framework accuracy gate (attempt 3)
+- **verdict**: pass
+- **command**: `./accuracy_checker/run.sh`
+
+### Output
+PASS config welcome (6.9 ms)
+PASS station welcome (1.1 ms)
+PASS train welcome (0.8 ms)
+PASS travel welcome (0.8 ms)
+PASS route welcome (1.0 ms)
+PASS price welcome (0.7 ms)
+PASS stations list (0.7 ms)
+PASS trains list (0.7 ms)
+PASS trips list (0.8 ms)
+PASS routes list (1.0 ms)
+PASS prices list (1.0 ms)
+PASS configs list (0.7 ms)
+PASS trips reference routes (2 references)
+PASS prices reference routes (2 references)
+PASS prices reference trains (2 references)
+PASS trips reference stations (2 references)
+PASS trips reference trains (2 references)
+{
+  "passed": 17,
+  "failed": 0
+}
+
