@@ -219,3 +219,12 @@ The accuracy checker must still pass, including read-your-write, updates_visible
 ### Summary
 Implemented the Round 2 persistence-path change in cmd/candidate/main.go. Added a separate store.logMu so create/update/delete operations serialize JSONL event write and logFile.Sync() without holding store.mu, then apply the mutation under store.mu while still preserving serialized commit order. Appended the progress note to progress.md. Verification passed: ./accuracy_checker/run.sh valid=true with all 200 checks, and ./benchmark/run.sh --output-json /tmp/train-ticket-bench.json valid=true with zero failed operations and successful_logical_operations_per_second=9179.831976574567.
 
+## Round 2 — Judge (attempt 1)
+- **verdict**: pass
+
+### Analysis
+Reviewed the candidate as-is without modifying source files. The implementation is a single Go net/http process using only the standard library, in-memory maps/indexes, and an append-only JSONL log under TRAIN_TICKET_DATA_DIR for durability. Static inspection of cmd/candidate/main.go found no external database/service dependency, no evaluator/benchmark client detection, no hardcoded random namespace handling, and no prerecorded workload shortcuts. The persistence path uses a separate logMu; appendDurable performs logFile.Write and logFile.Sync before store.mu is acquired for applying the mutation, so store.mu is not held across the durable flush. Holding logMu through apply preserves serialized commit order. The implemented routes cover the six contracted services with list, point read, secondary lookup, create/update/delete behavior, exact schemas, cache headers, HTTP keep-alive via net/http, and seeded catalog data. ./accuracy_checker/run.sh passed with valid=true, 249 checks, and all required properties true: exact_seed_catalog, strict_entity_schemas, read_your_write, updates_visible, deletes_visible, cross_entity_graph, crash_recovery, and persistent_http. After correctness passed, ./benchmark/run.sh passed with valid=true, failed_operations=0, successful_operations=42219, and successful_logical_operations_per_second=8395.29051369206, which is above the Round 1 baseline of 5332.562530420736. /usr/local/go/bin/go test ./... also passed, with no test files in the candidate package.
+
+### Feedback
+
+
