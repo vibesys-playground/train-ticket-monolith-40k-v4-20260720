@@ -994,3 +994,126 @@ Reviewed the candidate as-is without modifying source files. Static inspection f
   "seed_sha256": "80c270ec6e5e2c52df2c8966c84bfd5097a8c01700bec3c1becbddc1179eea2f"
 }
 
+## Round 7 — Framework benchmark (attempt 1)
+- **verdict**: pass
+- **command**: `./benchmark/run.sh`
+- **vibesys_score**: 9356.395791972938
+
+### Output
+{
+  "schema_version": 1,
+  "workload_name": "train-ticket-stateful-randomized",
+  "valid": true,
+  "primary_metric": "successful_logical_operations_per_second",
+  "primary_value": 9356.395791972938,
+  "vibesys_score": 9356.395791972938,
+  "target_operations_per_second": 0,
+  "offered_operations_per_second": 9356.395791972938,
+  "duration_seconds": 5.035379119,
+  "concurrency": 256,
+  "random_namespace_sha256": "9891c21a87cd676c009cc9b97147b1431cd1df6d8b191d99923ca470c1884058",
+  "summary": {
+    "operations": 47113,
+    "successful_operations": 47113,
+    "failed_operations": 0,
+    "http_requests": 68351,
+    "response_bytes": 115146431,
+    "by_operation": {
+      "create_read_delete_config": 2326,
+      "list_configservice": 2711,
+      "list_priceservice": 2753,
+      "list_routeservice": 2772,
+      "list_stationservice": 2648,
+      "list_trainservice": 2734,
+      "list_travelservice": 2712,
+      "read_config": 2046,
+      "read_price": 2010,
+      "read_route": 2015,
+      "read_station": 1961,
+      "read_train": 1910,
+      "read_trip": 1929,
+      "update_read_config": 2756,
+      "update_read_price": 2820,
+      "update_read_route": 2815,
+      "update_read_station": 2711,
+      "update_read_train": 2716,
+      "update_read_trip": 2768
+    },
+    "errors": {},
+    "latency_ms": {
+      "mean": 27.210126740093006,
+      "p50": 12.747398,
+      "p95": 95.6561678,
+      "p99": 139.99674939999997,
+      "max": 294.556418
+    },
+    "queue_wait_ms": {
+      "mean": 0.00029003650797019653,
+      "p50": 0.000167,
+      "p95": 0.000312,
+      "p99": 0.0004678799999999974,
+      "max": 1.61663
+    }
+  }
+}
+
+__VIBESYS_FRAMEWORK_BENCHMARK_JSON__
+{
+  "schema_version": 1,
+  "workload_name": "train-ticket-stateful-randomized",
+  "valid": true,
+  "primary_metric": "successful_logical_operations_per_second",
+  "primary_value": 9356.395791972938,
+  "vibesys_score": 9356.395791972938,
+  "target_operations_per_second": 0,
+  "offered_operations_per_second": 9356.395791972938,
+  "duration_seconds": 5.035379119,
+  "concurrency": 256,
+  "random_namespace_sha256": "9891c21a87cd676c009cc9b97147b1431cd1df6d8b191d99923ca470c1884058",
+  "summary": {
+    "operations": 47113,
+    "successful_operations": 47113,
+    "failed_operations": 0,
+    "http_requests": 68351,
+    "response_bytes": 115146431,
+    "by_operation": {
+      "create_read_delete_config": 2326,
+      "list_configservice": 2711,
+      "list_priceservice": 2753,
+      "list_routeservice": 2772,
+      "list_stationservice": 2648,
+      "list_trainservice": 2734,
+      "list_travelservice": 2712,
+      "read_config": 2046,
+      "read_price": 2010,
+      "read_route": 2015,
+      "read_station": 1961,
+      "read_train": 1910,
+      "read_trip": 1929,
+      "update_read_config": 2756,
+      "update_read_price": 2820,
+      "update_read_route": 2815,
+      "update_read_station": 2711,
+      "update_read_train": 2716,
+      "update_read_trip": 2768
+    },
+    "errors": {},
+    "latency_ms": {
+      "mean": 27.210126740093006,
+      "p50": 12.747398,
+      "p95": 95.6561678,
+      "p99": 139.99674939999997,
+      "max": 294.556418
+    },
+    "queue_wait_ms": {
+      "mean": 0.00029003650797019653,
+      "p50": 0.000167,
+      "p95": 0.000312,
+      "p99": 0.0004678799999999974,
+      "max": 1.61663
+    }
+  }
+}
+
+__VIBESYS_FRAMEWORK_BENCHMARK_JSON_END__
+
