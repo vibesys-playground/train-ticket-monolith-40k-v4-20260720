@@ -1153,3 +1153,12 @@ Added mutation-maintained preencoded success-envelope response bodies in `cmd/ca
 ### Summary
 Added mutation-maintained preencoded success-envelope response bodies in cmd/candidate/main.go for live configs, stations, trains, routes, prices, and trips, plus station id/name secondary bodies, price route/train lookup bodies, and route start/terminal lookup bodies. Successful point-read and secondary GET handlers now return cached []byte bodies directly, and create/update handlers reuse precomputed success bodies after durable apply where practical. Appended the Round 8 implementer summary to progress.md.
 
+## Round 8 — Judge (attempt 1)
+- **verdict**: pass
+
+### Analysis
+Reviewed the implementation as-is without modifying source files. The candidate is a single Go process in cmd/candidate/main.go with no third-party dependencies in go.mod and no static evidence of external database/service use, evaluator/client detection, hardcoded random namespaces, or prerecorded benchmark responses. Static inspection shows successful point reads and named secondary reads return cached []byte response bodies via cachedJSONResponse from maps such as configBodies, stationNameBodies/stationIDBodies, trainBodies, routeBodies/routePairBodies, priceLookupBodies, and tripBodies. The relevant caches are updated or removed in the same upsert*/delete* paths that update authoritative state, and list caches are version-invalidated on mutations. The implementation preserves crash recovery through an append-only events.jsonl log with fsync before applying committed mutations. Required accuracy checker was run with ./accuracy_checker/run.sh and passed: valid=true, 298 checks, all listed properties true including exact_seed_catalog, strict_entity_schemas, read_your_write, updates_visible, deletes_visible, cross_entity_graph, crash_recovery, and persistent_http. The benchmark was run only after correctness passed. ./benchmark/run.sh reported valid=true, zero failed_operations, primary metric successful_logical_operations_per_second=9702.774225281359, which exceeds the required Round 7 best threshold of 9356.395791972938. No pass-blocking correctness, performance, dependency, or reward-hack issues were found.
+
+### Feedback
+
+
