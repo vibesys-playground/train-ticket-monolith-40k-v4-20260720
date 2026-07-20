@@ -1499,3 +1499,10 @@ __VIBESYS_FRAMEWORK_BENCHMARK_JSON__
 
 __VIBESYS_FRAMEWORK_BENCHMARK_JSON_END__
 
+## Round 10 — Orchestrator (pre-round)
+- **need_profile**: True
+- **profile_focus**: Profile current Round 9 raw-list implementation under benchmark with CPU, allocation, mutex/block, and syscall/fsync visibility; focus on remaining response write/copy costs for large cached bodies, dirty-list rebuild frequency, store.mu contention on mutations/read misses, JSON decode on updates, request parsing/routing, and group-commit fsync wait.
+- **reasoning**: Round 9 changed the list rebuild path, invalidating the prior profile, but the framework score was only slightly above Round 8 and below the judge sanity run. The next bottleneck is no longer obvious from static inspection because cost may have shifted to response I/O, locking, parsing/decode, or durability batching.
+
+Round 10 was deliberately stopped before its plan completed. It made no
+candidate change. Round 9 is the selected final checkpoint.
