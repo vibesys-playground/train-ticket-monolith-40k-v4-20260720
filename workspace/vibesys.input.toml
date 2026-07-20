@@ -1,0 +1,22 @@
+version = 1
+
+[agent]
+domain = "microservices"
+
+[workspace]
+seed = "../../starters/train-ticket-stateful-monolith-go"
+
+[evaluator]
+source = "../../evaluators/train_ticket_stateful"
+
+[accuracy]
+command = ["./accuracy_checker/run.sh"]
+timeout_seconds = 180
+
+[benchmark]
+command = ["./benchmark/run.sh"]
+timeout_seconds = 180
+
+[benchmark.result]
+json_argument = "--output-json"
+metric = "vibesys_score"
