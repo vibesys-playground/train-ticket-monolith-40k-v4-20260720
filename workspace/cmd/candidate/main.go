@@ -18,7 +18,7 @@ const listenAddr = "127.0.0.1:18080"
 
 const (
 	minAcceptors = 4
-	maxAcceptors = 128
+	maxAcceptors = 64
 )
 
 type response struct {
@@ -160,77 +160,62 @@ func acceptWorker(listener net.Listener, stop <-chan struct{}, errs chan<- error
 }
 
 func handleConn(conn net.Conn) {
+	defer conn.Close()
+
 	var buf [4096]byte
 	n := 0
 	for {
 		if n == len(buf) {
-			writeAndClose(conn, notFoundResponse)
 			return
 		}
-		prior := n
-		read, err := conn.Read(buf[prior:])
+		read, err := conn.Read(buf[n:])
 		if err != nil {
-			_ = conn.Close()
 			return
+		}
+		scanStart := n - 3
+		if scanStart < 0 {
+			scanStart = 0
 		}
 		n += read
-		if headerComplete(buf[:n], prior) {
-			method, target, ok := parseRequestLine(buf[:n])
-			if !ok {
-				writeAndClose(conn, notFoundResponse)
-				return
-			}
-			resp := responseForParsedRequestLine(method, target)
-			writeAndClose(conn, resp)
-			return
+		if bytes.Index(buf[scanStart:n], headerTerminator) >= 0 {
+			break
 		}
 	}
-}
 
-func writeAndClose(conn net.Conn, resp []byte) {
-	_, _ = conn.Write(resp)
-	_ = conn.Close()
-}
-
-func headerComplete(buf []byte, prior int) bool {
-	start := prior - 3
-	if start < 0 {
-		start = 0
+	if resp, matched := responseForGETOriginTarget(buf[:n]); matched {
+		_, _ = conn.Write(resp)
+		return
 	}
-	for i := start; i+3 < len(buf); i++ {
-		if buf[i] == '\r' && buf[i+1] == '\n' && buf[i+2] == '\r' && buf[i+3] == '\n' {
-			return true
-		}
-	}
-	return false
-}
 
-func responseForParsedRequestLine(method []byte, target []byte) []byte {
+	method, target, ok := parseRequestLine(buf[:n])
+	if !ok {
+		_, _ = conn.Write(notFoundResponse)
+		return
+	}
 	if !isGET(method) {
-		return methodNotAllowedResponse
+		_, _ = conn.Write(methodNotAllowedResponse)
+		return
 	}
-	if isOriginPathWithoutQuery(target) {
-		if resp := responseForPath(target); resp != nil {
-			return resp
-		}
-		return notFoundResponse
+	path := requestPath(target)
+	if resp := responseForPath(path); resp != nil {
+		_, _ = conn.Write(resp)
+		return
 	}
-	if resp := responseForPath(requestPath(target)); resp != nil {
-		return resp
-	}
-	return notFoundResponse
+	_, _ = conn.Write(notFoundResponse)
 }
 
-func isOriginPathWithoutQuery(target []byte) bool {
+func responseForGETOriginTarget(req []byte) ([]byte, bool) {
+	if len(req) < len("GET / HTTP/1.1\r\n") || req[0] != 'G' || req[1] != 'E' || req[2] != 'T' || req[3] != ' ' {
+		return nil, false
+	}
+	target := req[4:]
 	if len(target) == 0 || target[0] != '/' {
-		return false
+		return nil, false
 	}
-	for _, b := range target {
-		if b == '?' {
-			return false
-		}
+	if resp := responseForOriginPathTarget(target); resp != nil {
+		return resp, true
 	}
-	return true
+	return notFoundResponse, true
 }
 
 func parseRequestLine(req []byte) (method []byte, target []byte, ok bool) {
@@ -296,6 +281,77 @@ pathReady:
 		}
 	}
 	return target[pathStart:]
+}
+
+func responseForOriginPathTarget(target []byte) []byte {
+	if len(target) < len("/api/v1/x ") ||
+		target[0] != '/' || target[1] != 'a' || target[2] != 'p' || target[3] != 'i' ||
+		target[4] != '/' || target[5] != 'v' || target[6] != '1' || target[7] != '/' {
+		return nil
+	}
+
+	switch target[8] {
+	case 'c':
+		if targetHasPath(target, pathConfigServiceConfigsString) {
+			return configServiceConfigsResponse
+		}
+		if targetHasPath(target, pathConfigServiceWelcomeString) {
+			return configServiceWelcomeResponse
+		}
+	case 'p':
+		if targetHasPath(target, pathPriceServicePricesString) {
+			return priceServicePricesResponse
+		}
+		if targetHasPath(target, pathPriceServicePricesWelcomeString) {
+			return priceServicePricesWelcomeResponse
+		}
+	case 'r':
+		if targetHasPath(target, pathRouteServiceRoutesString) {
+			return routeServiceRoutesResponse
+		}
+		if targetHasPath(target, pathRouteServiceWelcomeString) {
+			return routeServiceWelcomeResponse
+		}
+	case 's':
+		if targetHasPath(target, pathStationServiceStationsString) {
+			return stationServiceStationsResponse
+		}
+		if targetHasPath(target, pathStationServiceWelcomeString) {
+			return stationServiceWelcomeResponse
+		}
+	case 't':
+		if len(target) <= 11 {
+			return nil
+		}
+		if target[11] == 'i' {
+			if targetHasPath(target, pathTrainServiceTrainsString) {
+				return trainServiceTrainsResponse
+			}
+			if targetHasPath(target, pathTrainServiceTrainsWelcomeString) {
+				return trainServiceTrainsWelcomeResponse
+			}
+		} else if target[11] == 'v' {
+			if targetHasPath(target, pathTravelServiceTripsString) {
+				return travelServiceTripsResponse
+			}
+			if targetHasPath(target, pathTravelServiceWelcomeString) {
+				return travelServiceWelcomeResponse
+			}
+		}
+	}
+	return nil
+}
+
+func targetHasPath(target []byte, path string) bool {
+	if len(target) <= len(path) || target[len(path)] != ' ' && target[len(path)] != '?' {
+		return false
+	}
+	for i := 0; i < len(path); i++ {
+		if target[i] != path[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func responseForPath(path []byte) []byte {
@@ -441,8 +497,9 @@ func jsonResponse(data interface{}) response {
 }
 
 var (
-	schemeHTTP  = []byte("http://")
-	schemeHTTPS = []byte("https://")
+	headerTerminator = []byte("\r\n\r\n")
+	schemeHTTP       = []byte("http://")
+	schemeHTTPS      = []byte("https://")
 
 	pathConfigServiceWelcome      = []byte(pathConfigServiceWelcomeString)
 	pathStationServiceWelcome     = []byte(pathStationServiceWelcomeString)
