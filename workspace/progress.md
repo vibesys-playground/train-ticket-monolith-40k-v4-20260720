@@ -1344,3 +1344,12 @@ Added mutation-maintained raw entity JSON byte caches for configs, stations, tra
 ### Summary
 Implemented raw entity JSON byte caches in cmd/candidate/main.go for configs, stations, trains, routes, prices, and trips. Dirty list rebuilds for all six services now concatenate cached raw entity bytes in order into the existing success envelope, preserving the lazy atomic list-cache fast path for clean reads. Route-pair secondary bodies also reuse cached route raw bytes. Appended the Round 9 summary to progress.md. Verification passed: go test ./..., accuracy_checker/run.sh valid=true with all required properties true, and benchmark/run.sh valid=true with zero failed operations at 10545.110405195968 successful logical ops/sec.
 
+## Round 9 — Judge (attempt 1)
+- **verdict**: pass
+
+### Analysis
+Correctness passed with ./accuracy_checker/run.sh: valid=true, 151 checks, all required properties true including exact_seed_catalog, strict_entity_schemas, read_your_write, updates_visible, deletes_visible, cross_entity_graph, crash_recovery, and persistent_http. Benchmark passed after correctness with ./benchmark/run.sh: valid=true, failed_operations=0, successful_logical_operations_per_second=10620.851741992876, which is above the Round 8 framework best of 10116.050633496. Static inspection of cmd/candidate/main.go shows clean cached list reads use the existing atomic listCache fast path, and dirty list rebuilds for config, station, train, route, price, and trip all call composeSuccessListJSON over mutation-maintained raw []byte maps such as configRawBodies, stationRawBodies, trainRawBodies, routeRawBodies, priceRawBodies, and tripRawBodies. I found no hardcoded benchmark namespaces, evaluator/client detection, prerecorded responses, or external database/service dependencies; go.mod has no third-party dependencies and the candidate is a single local TCP HTTP implementation with append-only local persistence.
+
+### Feedback
+
+
