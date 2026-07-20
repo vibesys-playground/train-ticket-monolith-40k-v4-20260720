@@ -601,3 +601,12 @@ Changed the six list-response caches in `cmd/candidate/main.go` from eager mutat
 ### Summary
 Changed the six list-response caches in cmd/candidate/main.go from eager mutation-time JSON rebuilds to per-entity dirty/version invalidation plus atomic cached byte snapshots. Upsert/delete paths now preserve entity maps, order slices, and secondary indexes while only marking the affected list cache dirty under store.mu; clean list GETs serve preencoded bytes without store.mu, and dirty GETs rebuild from an ordered RLock snapshot before publishing. Appended the implementation summary to progress.md.
 
+## Round 4 — Judge (attempt 1)
+- **verdict**: pass
+
+### Analysis
+I reviewed the implementation as-is without modifying source files. Static inspection of cmd/candidate/main.go shows a single-process Go HTTP service with in-memory maps and JSONL durability under TRAIN_TICKET_DATA_DIR, no external database/service dependency, and no evaluator/client-specific branching. The six service surfaces match the contract routes, envelopes, status-code distinctions, seed catalog shape, secondary indexes, and durable mutation model exercised by the objective. Upsert/delete paths call mutate/mutateDelete, marshal only the event payload before taking store.mu, append+fsync under logMu, then apply map/index changes and mark the relevant list cache dirty; they do not rebuild or marshal full list JSON while holding store.mu. Clean list GETs call listCache.loadClean via the listBody methods and can return preencoded bytes without taking store.mu. Dirty rebuilds snapshot under RLock with the cache version captured while the read lock is still held, and the stored cachedList carries that version, so a successful later mutation increments the atomic version and prevents stale cached bytes from being treated as clean. Required correctness run ./accuracy_checker/run.sh exited 0 with valid=true, 298 checks, random_cases=5, and all required properties true: exact_seed_catalog, strict_entity_schemas, read_your_write, updates_visible, deletes_visible, cross_entity_graph, crash_recovery, and persistent_http. Required benchmark run ./benchmark/run.sh exited 0 with valid=true, successful_logical_operations_per_second=9025.725300006907, 45363 successful operations, 0 failed operations, errors={}, mean latency 28.246 ms, p95 103.305 ms, and p99 169.008 ms. This exceeds the Round 2 framework best of 6636.764938674584 in a normal run while preserving correctness.
+
+### Feedback
+
+
