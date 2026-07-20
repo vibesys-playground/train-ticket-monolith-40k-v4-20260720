@@ -419,3 +419,26 @@ Correctness passed: ./accuracy_checker/run.sh exited 0 with valid=true across 29
 ### Feedback
 
 
+## Round 3 — Framework accuracy gate (attempt 1)
+- **verdict**: pass
+- **command**: `./accuracy_checker/run.sh`
+
+### Output
+{
+  "valid": true,
+  "checks": 151,
+  "random_cases": 2,
+  "namespace_hash": "fb2d99080f3197e2a2242f17beb9f022ca16aea536f485ff6b24859886af8852",
+  "properties": {
+    "exact_seed_catalog": true,
+    "strict_entity_schemas": true,
+    "read_your_write": true,
+    "updates_visible": true,
+    "deletes_visible": true,
+    "cross_entity_graph": true,
+    "crash_recovery": true,
+    "persistent_http": true
+  },
+  "seed_sha256": "fd950fcd91330eb8e38746d143c257e0216a4ace1e1cb56d480025892eb43953"
+}
+
