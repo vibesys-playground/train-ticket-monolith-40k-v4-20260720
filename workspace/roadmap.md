@@ -69,9 +69,9 @@ acceptance"); read it before parking or abandoning.
 ## Major
 
 - **M1 Stateful contract-complete monolith** — `done` (rounds spent: 1). Why: Round 1 replaced the static responder with a correct stateful Go monolith; checker passed exact seed catalog, randomized graph mutations, secondary lookups, crash recovery, and persistent HTTP/1.1, with benchmark `valid=true` and zero failed operations.
-- **M2 Hot-path in-memory indexes and preencoded reads** — `todo`. Why: the current implementation has maps for point reads and station/price secondary indexes, but list handlers still rebuild slices and JSON-encode every GET, and route start/end lookup still scans `routeOrder`; cached JSON envelopes and a route-pair index remain a likely read-path win.
+- **M2 Hot-path in-memory indexes and preencoded reads** — `in_progress` (rounds spent: 1). Why: the current implementation has maps for point reads and station/price secondary indexes, but list handlers still rebuild slices and JSON-encode every GET, and route start/end lookup still scans `routeOrder`; cached JSON envelopes and a route-pair index remain a likely read-path win.
 - **M3 Low-overhead HTTP keep-alive parser/response writer for stateful paths** — `todo`. Why: the benchmark uses high concurrency over persistent HTTP/1.1; avoiding net/http overhead or unnecessary per-request allocations can raise successful logical ops/sec after semantics stabilize.
-- **M4 Persistence write-path tuning** — `in_progress` (rounds spent: 1). Why: current `mutate`/`mutateDelete` hold the single store write lock across `logFile.Sync()`, so every update/create/delete serializes disk flush latency with all concurrent reads and list responses; moving fsync outside the global state lock should reduce p95/p99 and improve end-to-end logical ops/sec while preserving durable acknowledgements.
+- **M4 Persistence write-path tuning** — `done` (rounds spent: 1). Why: Round 2 moved append+fsync behind a separate `logMu` and applies mutations only after durable write, removing disk flush latency from `store.mu` while preserving serialized commit order and crash recovery; checker passed and framework score improved to 6636.764938674584 successful logical ops/sec.
 - **M5 Contention and allocation reduction under benchmark mix** — `todo`. Why: after functional indexing and persistence, split locks/shards/object pooling can reduce p95/p99 latency for concurrent updates and list reads.
 
 ## Minor
@@ -81,6 +81,7 @@ acceptance"); read it before parking or abandoning.
 ## Done
 
 - **M1 Stateful contract-complete monolith** — Round 1 checker and framework benchmark passed; baseline score 5332.562530420736 successful logical ops/sec.
+- **M4 Persistence write-path tuning** — Round 2 checker passed; framework benchmark passed with `valid=true`, zero failed operations, and score 6636.764938674584 successful logical ops/sec. Implementer/judge local runs also showed higher scores, confirming this was a real bottleneck.
 
 ## Parked
 

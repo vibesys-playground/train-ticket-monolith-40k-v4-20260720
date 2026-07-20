@@ -126,11 +126,19 @@ type store struct {
 	trainOrder        []string
 	routes            map[string]routeEntity
 	routeOrder        []string
+	routeByPair       map[string][]string
 	prices            map[string]priceEntity
 	priceOrder        []string
 	priceByRouteTrain map[string]string
 	trips             map[string]tripEntity
 	tripOrder         []string
+
+	configListJSON  []byte
+	stationListJSON []byte
+	trainListJSON   []byte
+	routeListJSON   []byte
+	priceListJSON   []byte
+	tripListJSON    []byte
 
 	logFile *os.File
 }
@@ -180,6 +188,7 @@ func newSeededStore() *store {
 		stationByName:     map[string]string{},
 		trains:            map[string]trainEntity{},
 		routes:            map[string]routeEntity{},
+		routeByPair:       map[string][]string{},
 		prices:            map[string]priceEntity{},
 		priceByRouteTrain: map[string]string{},
 		trips:             map[string]tripEntity{},
@@ -279,14 +288,9 @@ func (st *store) handleConfig(w http.ResponseWriter, r *http.Request, path strin
 		switch r.Method {
 		case http.MethodGet:
 			st.mu.RLock()
-			data := make([]configEntity, 0, len(st.configOrder))
-			for _, key := range st.configOrder {
-				if item, ok := st.configs[key]; ok {
-					data = append(data, item)
-				}
-			}
+			body := st.configListJSON
 			st.mu.RUnlock()
-			writeJSON(w, http.StatusOK, 1, "Success", data)
+			writeCachedJSON(w, http.StatusOK, body)
 		case http.MethodPost:
 			var item configEntity
 			if !decodeBody(w, r, &item) {
@@ -347,14 +351,9 @@ func (st *store) handleStation(w http.ResponseWriter, r *http.Request, path stri
 		switch r.Method {
 		case http.MethodGet:
 			st.mu.RLock()
-			data := make([]stationEntity, 0, len(st.stationOrder))
-			for _, key := range st.stationOrder {
-				if item, ok := st.stations[key]; ok {
-					data = append(data, item)
-				}
-			}
+			body := st.stationListJSON
 			st.mu.RUnlock()
-			writeJSON(w, http.StatusOK, 1, "Success", data)
+			writeCachedJSON(w, http.StatusOK, body)
 		case http.MethodPost:
 			var item stationEntity
 			if !decodeBody(w, r, &item) {
@@ -426,14 +425,9 @@ func (st *store) handleTrain(w http.ResponseWriter, r *http.Request, path string
 		switch r.Method {
 		case http.MethodGet:
 			st.mu.RLock()
-			data := make([]trainEntity, 0, len(st.trainOrder))
-			for _, key := range st.trainOrder {
-				if item, ok := st.trains[key]; ok {
-					data = append(data, item)
-				}
-			}
+			body := st.trainListJSON
 			st.mu.RUnlock()
-			writeJSON(w, http.StatusOK, 1, "Success", data)
+			writeCachedJSON(w, http.StatusOK, body)
 		case http.MethodPost, http.MethodPut:
 			var item trainEntity
 			if !decodeBody(w, r, &item) {
@@ -484,14 +478,9 @@ func (st *store) handleRoute(w http.ResponseWriter, r *http.Request, path string
 		switch r.Method {
 		case http.MethodGet:
 			st.mu.RLock()
-			data := make([]routeEntity, 0, len(st.routeOrder))
-			for _, key := range st.routeOrder {
-				if item, ok := st.routes[key]; ok {
-					data = append(data, item)
-				}
-			}
+			body := st.routeListJSON
 			st.mu.RUnlock()
-			writeJSON(w, http.StatusOK, 1, "Success", data)
+			writeCachedJSON(w, http.StatusOK, body)
 		case http.MethodPost:
 			var input routeWrite
 			if !decodeBody(w, r, &input) {
@@ -534,10 +523,10 @@ func (st *store) handleRoute(w http.ResponseWriter, r *http.Request, path string
 		case r.Method == http.MethodGet && len(parts) == 2:
 			start, terminal := parts[0], parts[1]
 			st.mu.RLock()
-			data := make([]routeEntity, 0)
-			for _, key := range st.routeOrder {
-				item, ok := st.routes[key]
-				if ok && item.StartStationID == start && item.TerminalStationID == terminal {
+			ids := st.routeByPair[routePairKey(start, terminal)]
+			data := make([]routeEntity, 0, len(ids))
+			for _, id := range ids {
+				if item, ok := st.routes[id]; ok {
 					data = append(data, item)
 				}
 			}
@@ -560,14 +549,9 @@ func (st *store) handlePrice(w http.ResponseWriter, r *http.Request, path string
 		switch r.Method {
 		case http.MethodGet:
 			st.mu.RLock()
-			data := make([]priceEntity, 0, len(st.priceOrder))
-			for _, key := range st.priceOrder {
-				if item, ok := st.prices[key]; ok {
-					data = append(data, item)
-				}
-			}
+			body := st.priceListJSON
 			st.mu.RUnlock()
-			writeJSON(w, http.StatusOK, 1, "Success", data)
+			writeCachedJSON(w, http.StatusOK, body)
 		case http.MethodPost:
 			var item priceEntity
 			if !decodeBody(w, r, &item) {
@@ -636,14 +620,9 @@ func (st *store) handleTravel(w http.ResponseWriter, r *http.Request, path strin
 		switch r.Method {
 		case http.MethodGet:
 			st.mu.RLock()
-			data := make([]tripEntity, 0, len(st.tripOrder))
-			for _, key := range st.tripOrder {
-				if item, ok := st.trips[key]; ok {
-					data = append(data, item)
-				}
-			}
+			body := st.tripListJSON
 			st.mu.RUnlock()
-			writeJSON(w, http.StatusOK, 1, "Success", data)
+			writeCachedJSON(w, http.StatusOK, body)
 		case http.MethodPost:
 			item, ok := decodeTrip(w, r)
 			if !ok {
@@ -919,11 +898,13 @@ func (st *store) upsertConfig(item configEntity) {
 		st.configOrder = append(st.configOrder, item.Name)
 	}
 	st.configs[item.Name] = item
+	st.rebuildConfigList()
 }
 
 func (st *store) deleteConfig(name string) {
 	delete(st.configs, name)
 	st.configOrder = removeKey(st.configOrder, name)
+	st.rebuildConfigList()
 }
 
 func (st *store) upsertStation(item stationEntity) {
@@ -934,6 +915,7 @@ func (st *store) upsertStation(item stationEntity) {
 	}
 	st.stations[item.ID] = item
 	st.stationByName[item.Name] = item.ID
+	st.rebuildStationList()
 }
 
 func (st *store) deleteStation(id string) {
@@ -942,6 +924,7 @@ func (st *store) deleteStation(id string) {
 	}
 	delete(st.stations, id)
 	st.stationOrder = removeKey(st.stationOrder, id)
+	st.rebuildStationList()
 }
 
 func (st *store) upsertTrain(item trainEntity) {
@@ -949,23 +932,40 @@ func (st *store) upsertTrain(item trainEntity) {
 		st.trainOrder = append(st.trainOrder, item.ID)
 	}
 	st.trains[item.ID] = item
+	st.rebuildTrainList()
 }
 
 func (st *store) deleteTrain(id string) {
 	delete(st.trains, id)
 	st.trainOrder = removeKey(st.trainOrder, id)
+	st.rebuildTrainList()
 }
 
 func (st *store) upsertRoute(item routeEntity) {
-	if _, exists := st.routes[item.ID]; !exists {
+	old, exists := st.routes[item.ID]
+	if !exists {
 		st.routeOrder = append(st.routeOrder, item.ID)
 	}
 	st.routes[item.ID] = item
+	newPair := routePairKey(item.StartStationID, item.TerminalStationID)
+	if exists {
+		oldPair := routePairKey(old.StartStationID, old.TerminalStationID)
+		if oldPair != newPair {
+			st.rebuildRoutePair(oldPair)
+		}
+	}
+	st.rebuildRoutePair(newPair)
+	st.rebuildRouteList()
 }
 
 func (st *store) deleteRoute(id string) {
+	old, ok := st.routes[id]
 	delete(st.routes, id)
 	st.routeOrder = removeKey(st.routeOrder, id)
+	if ok {
+		st.rebuildRoutePair(routePairKey(old.StartStationID, old.TerminalStationID))
+	}
+	st.rebuildRouteList()
 }
 
 func (st *store) upsertPrice(item priceEntity) {
@@ -976,6 +976,7 @@ func (st *store) upsertPrice(item priceEntity) {
 	}
 	st.prices[item.ID] = item
 	st.priceByRouteTrain[priceIndexKey(item.RouteID, item.TrainType)] = item.ID
+	st.rebuildPriceList()
 }
 
 func (st *store) deletePrice(item priceEntity) {
@@ -993,6 +994,7 @@ func (st *store) deletePriceByKey(key string) {
 		delete(st.priceByRouteTrain, priceIndexKey(old.RouteID, old.TrainType))
 		delete(st.prices, key)
 		st.priceOrder = removeKey(st.priceOrder, key)
+		st.rebuildPriceList()
 		return
 	}
 	if id, ok := st.priceByRouteTrain[key]; ok {
@@ -1006,15 +1008,96 @@ func (st *store) upsertTrip(item tripEntity) {
 		st.tripOrder = append(st.tripOrder, key)
 	}
 	st.trips[key] = item
+	st.rebuildTripList()
 }
 
 func (st *store) deleteTrip(key string) {
 	delete(st.trips, key)
 	st.tripOrder = removeKey(st.tripOrder, key)
+	st.rebuildTripList()
+}
+
+func (st *store) rebuildConfigList() {
+	data := make([]configEntity, 0, len(st.configOrder))
+	for _, key := range st.configOrder {
+		if item, ok := st.configs[key]; ok {
+			data = append(data, item)
+		}
+	}
+	st.configListJSON = encodeSuccessJSON(data)
+}
+
+func (st *store) rebuildStationList() {
+	data := make([]stationEntity, 0, len(st.stationOrder))
+	for _, key := range st.stationOrder {
+		if item, ok := st.stations[key]; ok {
+			data = append(data, item)
+		}
+	}
+	st.stationListJSON = encodeSuccessJSON(data)
+}
+
+func (st *store) rebuildTrainList() {
+	data := make([]trainEntity, 0, len(st.trainOrder))
+	for _, key := range st.trainOrder {
+		if item, ok := st.trains[key]; ok {
+			data = append(data, item)
+		}
+	}
+	st.trainListJSON = encodeSuccessJSON(data)
+}
+
+func (st *store) rebuildRouteList() {
+	data := make([]routeEntity, 0, len(st.routeOrder))
+	for _, key := range st.routeOrder {
+		if item, ok := st.routes[key]; ok {
+			data = append(data, item)
+		}
+	}
+	st.routeListJSON = encodeSuccessJSON(data)
+}
+
+func (st *store) rebuildPriceList() {
+	data := make([]priceEntity, 0, len(st.priceOrder))
+	for _, key := range st.priceOrder {
+		if item, ok := st.prices[key]; ok {
+			data = append(data, item)
+		}
+	}
+	st.priceListJSON = encodeSuccessJSON(data)
+}
+
+func (st *store) rebuildTripList() {
+	data := make([]tripEntity, 0, len(st.tripOrder))
+	for _, key := range st.tripOrder {
+		if item, ok := st.trips[key]; ok {
+			data = append(data, item)
+		}
+	}
+	st.tripListJSON = encodeSuccessJSON(data)
+}
+
+func (st *store) rebuildRoutePair(pair string) {
+	ids := make([]string, 0)
+	for _, id := range st.routeOrder {
+		item, ok := st.routes[id]
+		if ok && routePairKey(item.StartStationID, item.TerminalStationID) == pair {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		delete(st.routeByPair, pair)
+		return
+	}
+	st.routeByPair[pair] = ids
 }
 
 func tripKey(id tripID) string {
 	return id.Type + id.Number
+}
+
+func routePairKey(start, terminal string) string {
+	return start + "\x00" + terminal
 }
 
 func priceIndexKey(routeID, trainType string) string {
@@ -1043,6 +1126,21 @@ func writeJSON(w http.ResponseWriter, statusCode int, appStatus int, msg string,
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(statusCode)
 	_ = json.NewEncoder(w).Encode(envelope{Status: appStatus, Msg: msg, Data: data})
+}
+
+func writeCachedJSON(w http.ResponseWriter, statusCode int, body []byte) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(statusCode)
+	_, _ = w.Write(body)
+}
+
+func encodeSuccessJSON(data interface{}) []byte {
+	body, err := json.Marshal(envelope{Status: 1, Msg: "Success", Data: data})
+	if err != nil {
+		panic(err)
+	}
+	return append(body, '\n')
 }
 
 func writeBadRequest(w http.ResponseWriter, err error) {

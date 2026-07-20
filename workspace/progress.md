@@ -374,3 +374,39 @@ __VIBESYS_FRAMEWORK_BENCHMARK_JSON__
 
 __VIBESYS_FRAMEWORK_BENCHMARK_JSON_END__
 
+## Round 3 — Orchestrator (pre-round)
+- **need_profile**: True
+- **profile_focus**: Benchmark CPU plus mutex/block profiles after the logMu change; separate JSON encode/decode and large list response generation from store lock contention, logMu/fsync latency, allocation/GC, and net/http write overhead.
+- **reasoning**: The last profile was taken before the persistence-path change, so it is no longer fully valid. The latest framework score improved over Round 1 but is below implementer/judge sanity runs, and the next bottleneck is not obvious from progress alone.
+
+## Round 3 orchestrator plan
+
+Active Major: **M2 Hot-path in-memory indexes and preencoded reads**.
+
+Task: Implement cached read responses and the missing route-pair secondary index in `cmd/candidate/main.go`. Add store-maintained, preencoded JSON response bytes for the six list endpoints (`/configs`, `/stations`, `/trains`, `/routes`, `/prices`, `/trips`) and serve those GETs by writing the cached bytes with the same status, headers, schema, list order, and newline behavior as `writeJSON`. Rebuild or invalidate the relevant cache whenever seed load, replay, create, update, or delete changes that entity collection, so every successful mutation is visible to the next immediate list/read and crash recovery still reconstructs the same caches at startup. Also add a route start/terminal index for `GET /api/v1/routeservice/routes/{start}/{terminal}` so that lookup no longer scans all of `routeOrder`; maintain it on route upsert/delete and preserve ordered results. Keep all changes behind the existing HTTP contract and do not add external services or evaluator/benchmark-specific branches.
+
+Pass criteria: The accuracy checker must still pass, including exact_seed_catalog, read_your_write, updates_visible, deletes_visible, cross_entity_graph, crash_recovery, and persistent_http. The standard benchmark sanity run must report `valid=true`, zero failed logical operations, and a primary metric (`successful_logical_operations_per_second`) above the Round 2 framework baseline of 6636.764938674584 in at least one normal run. Static inspection of implementer-authored Go files should show that the six list GET handlers use cached/preencoded response bytes on the hot path rather than rebuilding slices and JSON-encoding every request, and that route start/terminal lookup uses a maintained secondary index rather than scanning `routeOrder`.
+
+Reasoning: M4 is now done and produced a real score improvement. The next unfinished Major is M2: framework traffic includes thousands of concurrent list operations and route-pair lookups, while the current handlers allocate slices and JSON-encode full envelopes under read traffic, and route-pair lookup still walks every route. Cached list envelopes plus a maintained route-pair index target JSON/GC/lock-hold overhead on the read-heavy hot path without changing the contract or weakening the durable mutation order established in Round 2.
+## Round 3 — Orchestrator (plan)
+- **reasoning**: M4 is now done and produced a real score improvement. The next unfinished Major is M2: framework traffic includes thousands of concurrent list operations and route-pair lookups, while the current handlers allocate slices and JSON-encode full envelopes under read traffic, and route-pair lookup still walks every route. Cached list envelopes plus a maintained route-pair index target JSON/GC/lock-hold overhead on the read-heavy hot path without changing the contract or weakening the durable mutation order established in Round 2.
+
+### Task
+Implement cached read responses and the missing route-pair secondary index in `cmd/candidate/main.go`. Add store-maintained, preencoded JSON response bytes for the six list endpoints (`/configs`, `/stations`, `/trains`, `/routes`, `/prices`, `/trips`) and serve those GETs by writing the cached bytes with the same status, headers, schema, list order, and newline behavior as `writeJSON`. Rebuild or invalidate the relevant cache whenever seed load, replay, create, update, or delete changes that entity collection, so every successful mutation is visible to the next immediate list/read and crash recovery still reconstructs the same caches at startup. Also add a route start/terminal index for `GET /api/v1/routeservice/routes/{start}/{terminal}` so that lookup no longer scans all of `routeOrder`; maintain it on route upsert/delete and preserve ordered results. Keep all changes behind the existing HTTP contract and do not add external services or evaluator/benchmark-specific branches.
+
+### Pass criteria
+The accuracy checker must still pass, including exact_seed_catalog, read_your_write, updates_visible, deletes_visible, cross_entity_graph, crash_recovery, and persistent_http. The standard benchmark sanity run must report `valid=true`, zero failed logical operations, and a primary metric (`successful_logical_operations_per_second`) above the Round 2 framework baseline of 6636.764938674584 in at least one normal run. Static inspection of implementer-authored Go files should show that the six list GET handlers use cached/preencoded response bytes on the hot path rather than rebuilding slices and JSON-encoding every request, and that route start/terminal lookup uses a maintained secondary index rather than scanning `routeOrder`.
+
+## Round 3 — Implementer
+
+### Summary
+Implemented cached list responses and route-pair secondary indexing in `cmd/candidate/main.go`. The store now keeps preencoded success-envelope JSON bytes for `/configs`, `/stations`, `/trains`, `/routes`, `/prices`, and `/trips`; the six list GET handlers write those cached bytes directly with the same JSON content type, `no-store` cache header, HTTP status, schema, ordering, and trailing newline behavior as `writeJSON`. The affected cache is rebuilt by the same store upsert/delete paths used by seed load, event replay, and successful HTTP mutations, so immediate reads/lists and crash recovery see consistent state. Added a maintained `startStationId`/`terminalStationId` route index used by `GET /api/v1/routeservice/routes/{start}/{terminal}` instead of scanning all routes on lookup, preserving route-order results.
+
+### Expected Behavior
+`./run.sh` starts the service on `127.0.0.1:18080` with the existing stateful Train Ticket HTTP contract. Verification passed: `PATH=/usr/local/go/bin:$PATH ./accuracy_checker/run.sh` returned `valid=true` with all required properties true; `PATH=/usr/local/go/bin:$PATH ./benchmark/run.sh --output-json /tmp/train-ticket-bench-r3.json` returned `valid=true`, zero failed operations, and `successful_logical_operations_per_second=7891.070997761468`; `PATH=/usr/local/go/bin:$PATH go test ./...` passed.
+## Round 3 — Implementer (attempt 1)
+- **expected_behavior**: ./run.sh starts the service on 127.0.0.1:18080 with the existing HTTP contract. Validation passed: accuracy_checker/run.sh returned valid=true with required properties true, benchmark/run.sh --output-json /tmp/train-ticket-bench-r3.json returned valid=true with zero failed operations and successful_logical_operations_per_second=7891.070997761468, and go test ./... passed.
+
+### Summary
+Implemented cached list responses and route-pair secondary indexing in cmd/candidate/main.go. The store now maintains preencoded JSON success envelopes for /configs, /stations, /trains, /routes, /prices, and /trips, and those list GET handlers write cached bytes directly. Cache rebuilds are centralized in the existing upsert/delete paths used by seed load, replay, and HTTP mutations. Added a maintained route start/terminal index for /api/v1/routeservice/routes/{start}/{terminal} lookup without scanning routeOrder. Appended the Round 3 summary to progress.md.
+
