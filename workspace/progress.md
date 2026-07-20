@@ -962,3 +962,12 @@ The accuracy checker must still pass, including exact_seed_catalog, strict_entit
 ### Summary
 Replaced the `net/http` serving layer in `cmd/candidate/main.go` with a custom HTTP/1.1 TCP listener/parser/writer. The service now uses `net.Listen`, a lightweight per-connection keep-alive loop, direct parsing of request line/path/headers/Content-Length/body, direct `Connection: close` handling, and fixed-Content-Length response writes with explicit status, content type, `Cache-Control: no-store`, and `Allow` headers. Existing store, mutation, group-commit persistence, replay format, indexes, list caches, seed data, entity semantics, list ordering, response envelopes, welcome text bodies, and newline behavior were preserved. Appended the progress note to `progress.md`.
 
+## Round 7 — Judge (attempt 1)
+- **verdict**: pass
+
+### Analysis
+Reviewed the candidate as-is without modifying source files. Static inspection found a single Go entrypoint at cmd/candidate/main.go using a custom net.Listener, manual request parsing, and manual response writing; no net/http server machinery, http.Server, ListenAndServe, http.Request, or http.ResponseWriter usage was found. go.mod has no external dependencies, and searches did not find evaluator/client detection, benchmark namespace handling, prerecorded-response logic, or external database/service usage. The implementation persists mutations to a local JSONL log under TRAIN_TICKET_DATA_DIR and replays it on startup. Required mutable routes, secondary indexes, list caches, status codes, schemas, seed catalog, and no-store cache headers are implemented. The workspace is not a Git repository, so I could not diff evaluator-owned files, but I did not observe candidate source references to evaluator/benchmark internals. Required correctness command ./accuracy_checker/run.sh passed with valid=true, 200 checks, and all named properties true: exact_seed_catalog, strict_entity_schemas, read_your_write, updates_visible, deletes_visible, cross_entity_graph, crash_recovery, and persistent_http. Required benchmark command ./benchmark/run.sh passed with valid=true, primary metric successful_logical_operations_per_second=9333.955235018597, zero failed logical operations, 46928/46928 successful operations, and p95/p99 latency 99.1995/151.0102 ms. This exceeds the Round 6 threshold of 8478.719935132802.
+
+### Feedback
+
+
