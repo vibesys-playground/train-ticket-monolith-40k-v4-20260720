@@ -69,11 +69,10 @@ acceptance"); read it before parking or abandoning.
 ## Major
 
 - **M1 Stateful contract-complete monolith** — `done` (rounds spent: 1). Why: Round 1 replaced the static responder with a correct stateful Go monolith; checker passed exact seed catalog, randomized graph mutations, secondary lookups, crash recovery, and persistent HTTP/1.1, with benchmark `valid=true` and zero failed operations.
-- **M2 Hot-path in-memory indexes and preencoded list reads** — `done` (rounds spent: 3). Why: Round 4 fixed the Round 3 eager-cache regression by using dirty/version invalidation and atomic cached list bodies. Correctness passed, static review confirmed mutation paths no longer marshal full lists under `store.mu`, and the framework score recovered to 6631.593893215733, essentially tied with the Round 2 best of 6636.764938674584 though not a new official best. Do not revert this direction: the code-level regression mechanism was fixed and the remaining gap is within benchmark variance.
+- **M2 Hot-path in-memory indexes and preencoded reads** — `in_progress` (rounds spent: 2). Why: Round 3 added preencoded list envelopes and a route-pair index and passed correctness/static checks, but the framework score regressed to 5965.121857505902 vs the Round 2 best of 6636.764938674584. Treat this as an implementation issue, not an abandoned direction: the current eager cache rebuilds JSON inside every upsert/delete while holding `store.mu`, so mixed update/list traffic can pay full-list marshal cost on mutation paths and block concurrent reads. Next slice should keep cached read benefits while moving list encoding off the mutation write-lock path and serving stable cached bytes lock-free when clean.
 - **M3 Low-overhead HTTP keep-alive parser/response writer for stateful paths** — `todo`. Why: the benchmark uses high concurrency over persistent HTTP/1.1; avoiding net/http overhead or unnecessary per-request allocations can raise successful logical ops/sec after semantics stabilize.
 - **M4 Persistence write-path tuning** — `done` (rounds spent: 1). Why: Round 2 moved append+fsync behind a separate `logMu` and applies mutations only after durable write, removing disk flush latency from `store.mu` while preserving serialized commit order and crash recovery; checker passed and framework score improved to 6636.764938674584 successful logical ops/sec.
-- **M5 Contention and allocation reduction under benchmark mix** — `in_progress` (rounds spent: 1). Why: after list caching, the current hot point-read and mutation-response paths still rebuild small JSON envelopes on every request while holding or immediately following map locks. Preencoding per-entity success response bytes at mutation/seed/replay time should reduce allocation and CPU for read-heavy and update-then-read transactions without changing the HTTP contract.
-- **M6 Persistence group commit batching** — `todo`. Why: the mutation path still performs a durable `Sync` for each logical mutation; under 256-way benchmark concurrency, batching concurrently waiting mutations into one ordered fsync could reduce syscall latency while preserving crash recovery and read-your-write after success.
+- **M5 Contention and allocation reduction under benchmark mix** — `todo`. Why: after functional indexing and persistence, split locks/shards/object pooling can reduce p95/p99 latency for concurrent updates and list reads.
 
 ## Minor
 
@@ -83,7 +82,6 @@ acceptance"); read it before parking or abandoning.
 
 - **M1 Stateful contract-complete monolith** — Round 1 checker and framework benchmark passed; baseline score 5332.562530420736 successful logical ops/sec.
 - **M4 Persistence write-path tuning** — Round 2 checker passed; framework benchmark passed with `valid=true`, zero failed operations, and score 6636.764938674584 successful logical ops/sec. Implementer/judge local runs also showed higher scores, confirming this was a real bottleneck.
-- **M2 Hot-path in-memory indexes and preencoded list reads** — Round 4 checker and judge passed. Framework benchmark remained valid with zero failed operations and score 6631.593893215733, restoring the Round 3 regression to effectively the Round 2 plateau while keeping lock-free clean list responses.
 
 ## Parked
 
