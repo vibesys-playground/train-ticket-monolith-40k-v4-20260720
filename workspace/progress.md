@@ -38,3 +38,18 @@ I reviewed the implementation as-is and did not modify source files. The candida
 ### Feedback
 Fix the throughput/warmup stability issue so ./benchmark/run.sh completes successfully from a clean state under the 40,000 requests/s workload. The current implementation passes correctness, but the benchmark runner repeatedly exits non-zero before the measured trial because sustained warmup throughput is below the 38,000 requests/s minimum. Re-run the unmodified accuracy checker first, then the unmodified benchmark, and record the actual completed benchmark primary_value, p95/p99, and hottest operation/mechanism in progress.md.
 
+## Round 2 — Implementer diagnostic
+
+- Accuracy checker: passed 17/17 with `./accuracy_checker/run.sh` after the retained candidate change.
+- Initial clean wrapper benchmark reproduced the warmup stability problem (`37555.15 < 38000.00` requests/s in one run; repeats also showed intermittent warmup misses near the threshold).
+- Retained change in `cmd/candidate/main.go`: removed the internal accepted-connection handoff queue and fixed 2,048 connection-worker pool; accept loops now handle accepted connections directly, with the acceptor cap raised to 64 on this 64-vCPU host. This preserves the same route matching, response bodies, status codes, and 404/405 behavior.
+- Final benchmark JSON: `round2-benchmark-final.json`; `valid=true`, `failed_requests=0`, `primary_value=39996.604768214434` requests/s (`vibesys_score` same).
+- Final latency: end-to-end p95 `27.9190817 ms`, p99 `38.19911050000003 ms`; queue-wait p99 `11.373575140000005 ms`; protocol-time p99 `32.03399926 ms`; scheduler-lag p99 `5.839656530000003 ms`.
+- Hottest operation by end-to-end p99 was `trips` at `38.59415332000002 ms`; hottest protocol p99 was `travel_welcome` at `32.717721600000004 ms`. Operation tails remain tightly clustered, so the dominant tail mechanism is still the uniform `new_per_request` TCP/HTTP protocol path, with the removed server-side handoff queue previously amplifying warmup and tail variance. Candidate logs contained only normal SIGTERM shutdown messages.
+- Post-change clean wrapper repeats completed successfully with zero errors: `/tmp/round2-64accept-1.json` primary `39987.61900940973`, p99 `26.47057269000001 ms`; `/tmp/round2-64accept-2.json` primary `39998.5706270795`, p99 `9.579934940000006 ms`.
+## Round 1 — Implementer (attempt 2)
+- **expected_behavior**: ./run.sh starts the candidate on 127.0.0.1:18080, the unmodified checker passes all 17 checks, and the unmodified benchmark completes from a clean state with valid=true, zero request errors, and requests_per_second reported as the primary metric.
+
+### Summary
+Implemented one retained change in cmd/candidate/main.go: removed the accepted-connection handoff queue and fixed 2,048-worker pool, so accept loops handle connections directly, with acceptor cap raised to 64. Re-ran ./accuracy_checker/run.sh successfully, then ./benchmark/run.sh with round2-benchmark-final.json: valid=true, failed_requests=0, primary_value/vibesys_score=39996.604768214434 requests/s, p95=27.9190817 ms, p99=38.19911050000003 ms. Hottest end-to-end operation was trips at p99=38.59415332000002 ms; dominant mechanism remains uniform new_per_request TCP/HTTP protocol time, with protocol p99=32.03399926 ms. Appended the diagnostic note to progress.md.
+

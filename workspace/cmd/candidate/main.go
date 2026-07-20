@@ -17,10 +17,8 @@ import (
 const listenAddr = "127.0.0.1:18080"
 
 const (
-	minAcceptors         = 4
-	maxAcceptors         = 32
-	minConnectionWorkers = 2048
-	maxConnectionWorkers = 2048
+	minAcceptors = 4
+	maxAcceptors = 64
 )
 
 type response struct {
@@ -112,39 +110,25 @@ func main() {
 }
 
 func serve(listener net.Listener) error {
-	workerCount := connectionWorkerCount()
-	connQueue := make(chan net.Conn, workerCount*2)
 	stop := make(chan struct{})
-
-	var workers sync.WaitGroup
-	workers.Add(workerCount)
-	for i := 0; i < workerCount; i++ {
-		go connectionWorker(connQueue, &workers)
-	}
 
 	acceptorsN := acceptorCount()
 	acceptErrs := make(chan error, acceptorsN)
 	var acceptors sync.WaitGroup
 	acceptors.Add(acceptorsN)
 	for i := 0; i < acceptorsN; i++ {
-		go acceptWorker(listener, connQueue, stop, acceptErrs, &acceptors)
+		go acceptWorker(listener, stop, acceptErrs, &acceptors)
 	}
 
 	err := <-acceptErrs
 	close(stop)
 	_ = listener.Close()
 	acceptors.Wait()
-	close(connQueue)
-	workers.Wait()
 	return err
 }
 
 func acceptorCount() int {
 	return clamp(runtime.NumCPU(), minAcceptors, maxAcceptors)
-}
-
-func connectionWorkerCount() int {
-	return clamp(runtime.NumCPU()*128, minConnectionWorkers, maxConnectionWorkers)
 }
 
 func clamp(n, min, max int) int {
@@ -157,7 +141,7 @@ func clamp(n, min, max int) int {
 	return n
 }
 
-func acceptWorker(listener net.Listener, conns chan<- net.Conn, stop <-chan struct{}, errs chan<- error, wg *sync.WaitGroup) {
+func acceptWorker(listener net.Listener, stop <-chan struct{}, errs chan<- error, wg *sync.WaitGroup) {
 	defer wg.Done()
 	for {
 		conn, err := listener.Accept()
@@ -166,18 +150,12 @@ func acceptWorker(listener net.Listener, conns chan<- net.Conn, stop <-chan stru
 			return
 		}
 		select {
-		case conns <- conn:
 		case <-stop:
 			_ = conn.Close()
 			return
+		default:
+			handleConn(conn)
 		}
-	}
-}
-
-func connectionWorker(conns <-chan net.Conn, wg *sync.WaitGroup) {
-	defer wg.Done()
-	for conn := range conns {
-		handleConn(conn)
 	}
 }
 
