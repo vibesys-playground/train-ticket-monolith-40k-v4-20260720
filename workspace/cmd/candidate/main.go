@@ -114,7 +114,8 @@ type persistRecord struct {
 }
 
 type store struct {
-	mu sync.RWMutex
+	mu    sync.RWMutex
+	logMu sync.Mutex
 
 	configs           map[string]configEntity
 	configOrder       []string
@@ -819,10 +820,7 @@ func (st *store) mutate(service, key string, value interface{}, apply func()) er
 	if err != nil {
 		return err
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	apply()
-	return st.appendLocked(event)
+	return st.persistThenApply(event, apply)
 }
 
 func (st *store) mutateDelete(service, key string, apply func()) error {
@@ -830,13 +828,23 @@ func (st *store) mutateDelete(service, key string, apply func()) error {
 	if err != nil {
 		return err
 	}
+	return st.persistThenApply(event, apply)
+}
+
+func (st *store) persistThenApply(event []byte, apply func()) error {
+	st.logMu.Lock()
+	defer st.logMu.Unlock()
+
+	if err := st.appendDurable(event); err != nil {
+		return err
+	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	apply()
-	return st.appendLocked(event)
+	return nil
 }
 
-func (st *store) appendLocked(event []byte) error {
+func (st *store) appendDurable(event []byte) error {
 	if st.logFile == nil {
 		return nil
 	}

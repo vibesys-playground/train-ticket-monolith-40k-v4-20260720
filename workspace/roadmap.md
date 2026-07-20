@@ -68,10 +68,10 @@ acceptance"); read it before parking or abandoning.
 
 ## Major
 
-- **M1 Stateful contract-complete monolith** — `in_progress` (rounds spent: 1). Why: the current candidate is a static read-only GET responder with the wrong seed catalog, missing mutation endpoints, no crash recovery, unsafe mutable cache headers, and no HTTP/1.1 persistence; correctness is the hard gate before any benchmark-visible throughput counts.
-- **M2 Hot-path in-memory indexes and preencoded reads** — `todo`. Why: once correctness exists, the benchmark is dominated by lists, point reads, secondary lookups, and update-then-read operations; per-entity maps plus route/price/station secondary indexes and cached JSON list bodies should reduce lock hold time and encoding work.
+- **M1 Stateful contract-complete monolith** — `done` (rounds spent: 1). Why: Round 1 replaced the static responder with a correct stateful Go monolith; checker passed exact seed catalog, randomized graph mutations, secondary lookups, crash recovery, and persistent HTTP/1.1, with benchmark `valid=true` and zero failed operations.
+- **M2 Hot-path in-memory indexes and preencoded reads** — `todo`. Why: the current implementation has maps for point reads and station/price secondary indexes, but list handlers still rebuild slices and JSON-encode every GET, and route start/end lookup still scans `routeOrder`; cached JSON envelopes and a route-pair index remain a likely read-path win.
 - **M3 Low-overhead HTTP keep-alive parser/response writer for stateful paths** — `todo`. Why: the benchmark uses high concurrency over persistent HTTP/1.1; avoiding net/http overhead or unnecessary per-request allocations can raise successful logical ops/sec after semantics stabilize.
-- **M4 Persistence write-path tuning** — `todo`. Why: every accepted mutation must survive SIGKILL, but naive full-state fsync on every update can dominate update-heavy load; compact append records or atomic per-mutation snapshots can trade durability cost against read speed.
+- **M4 Persistence write-path tuning** — `in_progress` (rounds spent: 1). Why: current `mutate`/`mutateDelete` hold the single store write lock across `logFile.Sync()`, so every update/create/delete serializes disk flush latency with all concurrent reads and list responses; moving fsync outside the global state lock should reduce p95/p99 and improve end-to-end logical ops/sec while preserving durable acknowledgements.
 - **M5 Contention and allocation reduction under benchmark mix** — `todo`. Why: after functional indexing and persistence, split locks/shards/object pooling can reduce p95/p99 latency for concurrent updates and list reads.
 
 ## Minor
@@ -80,7 +80,7 @@ acceptance"); read it before parking or abandoning.
 
 ## Done
 
-(none yet)
+- **M1 Stateful contract-complete monolith** — Round 1 checker and framework benchmark passed; baseline score 5332.562530420736 successful logical ops/sec.
 
 ## Parked
 

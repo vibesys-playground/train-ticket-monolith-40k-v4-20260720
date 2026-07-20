@@ -186,3 +186,36 @@ __VIBESYS_FRAMEWORK_BENCHMARK_JSON__
 
 __VIBESYS_FRAMEWORK_BENCHMARK_JSON_END__
 
+## Round 2 — Orchestrator (pre-round)
+- **need_profile**: True
+- **profile_focus**: Benchmark CPU, mutex/block, and syscall time; distinguish JSON encode/decode/list response generation from global store lock contention and per-mutation fsync/log persistence cost.
+- **reasoning**: Correctness is now established, but the first benchmark result is much lower than the implementer sanity run and several plausible bottlenecks remain. A targeted profile is needed before choosing between serialization caching, lock splitting/snapshots, or persistence-path changes.
+
+## Round 2 orchestrator plan
+
+Active Major: **M4 Persistence write-path tuning**.
+
+Task: Optimize the mutation durability path in `cmd/candidate/main.go` by removing disk flush latency from the global state lock. Keep the existing append-only JSONL recovery format and checker-visible semantics, but add a separate persistence/log mutex so each create/update/delete serializes its event write and `Sync()` without holding `store.mu`. After the event is durably synced, apply the mutation under `store.mu` in the same serialized order and only then send the success response. Reads and list endpoints should be able to proceed against the last committed in-memory state while another request is waiting in `logFile.Sync()`. Preserve all existing route behavior, indexes, cache headers, and `TRAIN_TICKET_DATA_DIR` recovery behavior; do not introduce external services or evaluator/benchmark-specific shortcuts.
+
+Pass criteria: The accuracy checker must still pass, including read-your-write, updates_visible, deletes_visible, crash_recovery, and persistent_http. The standard benchmark sanity run must report `valid=true`, zero failed logical operations, and a primary metric (`successful_logical_operations_per_second`) above the Round 1 framework baseline of 5332.562530420736 in at least one normal run. Static inspection of implementer-authored Go files should show no external database/service dependency and that `store.mu` is not held across `logFile.Sync()` or equivalent durable flush calls.
+
+Reasoning: M1 is now done. The strongest code-level bottleneck is that `mutate` and `mutateDelete` hold the only store write lock while appending and fsyncing the event log, blocking all concurrent reads/lists during storage latency. The benchmark has many update-read and create/read/delete operations mixed with hot reads at concurrency 256, so decoupling persistence serialization from state visibility should reduce tail latency and raise end-to-end successful logical ops/sec without weakening the durable acknowledgement contract.
+## Round 2 — Orchestrator (plan)
+- **reasoning**: M1 is now done. The strongest code-level bottleneck is that `mutate` and `mutateDelete` hold the only store write lock while appending and fsyncing the event log, blocking all concurrent reads/lists during storage latency. The benchmark has many update-read and create/read/delete operations mixed with hot reads at concurrency 256, so decoupling persistence serialization from state visibility should reduce tail latency and raise end-to-end successful logical ops/sec without weakening the durable acknowledgement contract.
+
+### Task
+Optimize the mutation durability path in `cmd/candidate/main.go` by removing disk flush latency from the global state lock. Keep the existing append-only JSONL recovery format and checker-visible semantics, but add a separate persistence/log mutex so each create/update/delete serializes its event write and `Sync()` without holding `store.mu`. After the event is durably synced, apply the mutation under `store.mu` in the same serialized order and only then send the success response. Reads and list endpoints should be able to proceed against the last committed in-memory state while another request is waiting in `logFile.Sync()`. Preserve all existing route behavior, indexes, cache headers, and `TRAIN_TICKET_DATA_DIR` recovery behavior; do not introduce external services or evaluator/benchmark-specific shortcuts.
+
+### Pass criteria
+The accuracy checker must still pass, including read-your-write, updates_visible, deletes_visible, crash_recovery, and persistent_http. The standard benchmark sanity run must report `valid=true`, zero failed logical operations, and a primary metric (`successful_logical_operations_per_second`) above the Round 1 framework baseline of 5332.562530420736 in at least one normal run. Static inspection of implementer-authored Go files should show no external database/service dependency and that `store.mu` is not held across `logFile.Sync()` or equivalent durable flush calls.
+
+## Round 2 — Implementer progress
+- Added `store.logMu` and moved append-only JSONL write plus `logFile.Sync()` into a serialized persistence section that does not hold `store.mu`.
+- Mutations now persist first, then apply under `store.mu` while still holding `logMu`, preserving serialized commit order and only acknowledging success after the in-memory state is updated.
+- Verification: `./accuracy_checker/run.sh` passed with `valid=true` and all 200 checks; `./benchmark/run.sh --output-json /tmp/train-ticket-bench.json` passed with `valid=true`, zero failed operations, and `successful_logical_operations_per_second=9179.831976574567`.
+## Round 2 — Implementer (attempt 1)
+- **expected_behavior**: The service still starts through ./run.sh on 127.0.0.1:18080 and preserves existing route behavior, cache headers, indexes, append-only JSONL recovery, immediate post-success visibility, and TRAIN_TICKET_DATA_DIR crash recovery. Reads and list endpoints can proceed against the last committed in-memory state while another mutation is waiting in logFile.Sync().
+
+### Summary
+Implemented the Round 2 persistence-path change in cmd/candidate/main.go. Added a separate store.logMu so create/update/delete operations serialize JSONL event write and logFile.Sync() without holding store.mu, then apply the mutation under store.mu while still preserving serialized commit order. Appended the progress note to progress.md. Verification passed: ./accuracy_checker/run.sh valid=true with all 200 checks, and ./benchmark/run.sh --output-json /tmp/train-ticket-bench.json valid=true with zero failed operations and successful_logical_operations_per_second=9179.831976574567.
+
