@@ -18,7 +18,7 @@ const listenAddr = "127.0.0.1:18080"
 
 const (
 	minAcceptors = 4
-	maxAcceptors = 64
+	maxAcceptors = 128
 )
 
 type response struct {
@@ -162,7 +162,6 @@ func acceptWorker(listener net.Listener, stop <-chan struct{}, errs chan<- error
 func handleConn(conn net.Conn) {
 	var buf [4096]byte
 	n := 0
-	line := requestLineState{methodEnd: -1, targetEnd: -1}
 	for {
 		if n == len(buf) {
 			writeAndClose(conn, notFoundResponse)
@@ -175,56 +174,35 @@ func handleConn(conn net.Conn) {
 			return
 		}
 		n += read
-		ready, ok := line.scan(buf[prior:n], prior)
-		if !ok {
-			writeAndClose(conn, notFoundResponse)
-			return
-		}
-		if ready {
-			resp := responseForParsedRequestLine(buf[:line.methodEnd], buf[line.methodEnd+1:line.targetEnd])
+		if headerComplete(buf[:n], prior) {
+			method, target, ok := parseRequestLine(buf[:n])
+			if !ok {
+				writeAndClose(conn, notFoundResponse)
+				return
+			}
+			resp := responseForParsedRequestLine(method, target)
 			writeAndClose(conn, resp)
 			return
 		}
 	}
 }
 
-type requestLineState struct {
-	spaces    int
-	methodEnd int
-	targetEnd int
-}
-
-func (line *requestLineState) scan(chunk []byte, offset int) (ready bool, ok bool) {
-	for i, b := range chunk {
-		pos := offset + i
-		switch b {
-		case ' ':
-			if line.spaces == 0 {
-				if pos == 0 {
-					return false, false
-				}
-				line.methodEnd = pos
-				line.spaces = 1
-				continue
-			}
-			if line.spaces == 1 {
-				if pos == line.methodEnd+1 {
-					return false, false
-				}
-				line.targetEnd = pos
-				line.spaces = 2
-				return true, true
-			}
-		case '\r', '\n':
-			return false, false
-		}
-	}
-	return false, true
-}
-
 func writeAndClose(conn net.Conn, resp []byte) {
 	_, _ = conn.Write(resp)
 	_ = conn.Close()
+}
+
+func headerComplete(buf []byte, prior int) bool {
+	start := prior - 3
+	if start < 0 {
+		start = 0
+	}
+	for i := start; i+3 < len(buf); i++ {
+		if buf[i] == '\r' && buf[i+1] == '\n' && buf[i+2] == '\r' && buf[i+3] == '\n' {
+			return true
+		}
+	}
+	return false
 }
 
 func responseForParsedRequestLine(method []byte, target []byte) []byte {
