@@ -23,7 +23,7 @@ tail latency.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Original checked-in input, 10 RPS for 30 s | 10.033 RPS | 2.243 ms | 3.091 ms | 3.698 ms | 0 / 300 |
 | 20k validation, median of 3 trials | 19,996.8 RPS | 0.430-0.441 ms | 0.893-5.238 ms | 6.830-9.376 ms | 0 / 600,000 |
-| 40k independent judge | 39,992.8 RPS | 0.571 ms | 5.773 ms | 10.088 ms | 0 / 400,000 |
+| 40k independent judge | 39,992.8 RPS | — | 5.773 ms | 10.088 ms | 0 / 400,000 |
 
 The reference microservice deployment passed the same checker, used 21
 containers and about 9 GiB resident memory, and first showed request failures at
