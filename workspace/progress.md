@@ -780,3 +780,26 @@ Static inspection of cmd/candidate/main.go shows a real single-process HTTP impl
 ### Feedback
 
 
+## Round 6 — Framework accuracy gate (attempt 1)
+- **verdict**: pass
+- **command**: `./accuracy_checker/run.sh`
+
+### Output
+{
+  "valid": true,
+  "checks": 200,
+  "random_cases": 3,
+  "namespace_hash": "dccceaa6847ac5a445cf6fdd5f1c8110c985faa182a11191966016093286f2c2",
+  "properties": {
+    "exact_seed_catalog": true,
+    "strict_entity_schemas": true,
+    "read_your_write": true,
+    "updates_visible": true,
+    "deletes_visible": true,
+    "cross_entity_graph": true,
+    "crash_recovery": true,
+    "persistent_http": true
+  },
+  "seed_sha256": "1a891b2eeea75baf2dceffd1068295a4e010aa5918794325e09278e41e9a1d00"
+}
+
