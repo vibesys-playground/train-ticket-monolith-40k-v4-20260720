@@ -1,32 +1,21 @@
 package main
 
 import (
-	"bytes"
+	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
-	"net"
+	"net/http"
 	"os"
-	"os/signal"
-	"runtime"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
 const listenAddr = "127.0.0.1:18080"
-
-const (
-	minAcceptors         = 4
-	maxAcceptors         = 32
-	minConnectionWorkers = 2048
-	maxConnectionWorkers = 2048
-)
-
-type response struct {
-	contentType string
-	body        []byte
-}
 
 type envelope struct {
 	Status int         `json:"status"`
@@ -34,567 +23,1089 @@ type envelope struct {
 	Data   interface{} `json:"data"`
 }
 
-type station struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+type configEntity struct {
+	Name        string `json:"name"`
+	Value       string `json:"value"`
+	Description string `json:"description"`
 }
 
-type train struct {
+type stationEntity struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	StayTime int    `json:"stayTime"`
+}
+
+type trainEntity struct {
 	ID           string `json:"id"`
-	Name         string `json:"name"`
-	ConfortClass int    `json:"confortClass"`
 	EconomyClass int    `json:"economyClass"`
+	ConfortClass int    `json:"confortClass"`
 	AverageSpeed int    `json:"averageSpeed"`
 }
 
-type route struct {
-	ID             string   `json:"id"`
-	Stations       []string `json:"stations"`
-	Distances      []int    `json:"distances"`
-	StartStationID string   `json:"startStationId"`
-	EndStationID   string   `json:"endStationId"`
+type routeEntity struct {
+	ID                string   `json:"id"`
+	Stations          []string `json:"stations"`
+	Distances         []int    `json:"distances"`
+	StartStationID    string   `json:"startStationId"`
+	TerminalStationID string   `json:"terminalStationId"`
 }
 
-type trip struct {
-	TripID            string `json:"tripId"`
+type priceEntity struct {
+	ID                  string  `json:"id"`
+	TrainType           string  `json:"trainType"`
+	RouteID             string  `json:"routeId"`
+	BasicPriceRate      float64 `json:"basicPriceRate"`
+	FirstClassPriceRate float64 `json:"firstClassPriceRate"`
+}
+
+type tripID struct {
+	Type   string `json:"type"`
+	Number string `json:"number"`
+}
+
+type tripEntity struct {
+	TripID            tripID `json:"tripId"`
 	TrainTypeID       string `json:"trainTypeId"`
 	RouteID           string `json:"routeId"`
+	StartingTime      int64  `json:"startingTime"`
 	StartingStationID string `json:"startingStationId"`
+	StationsID        string `json:"stationsId"`
 	TerminalStationID string `json:"terminalStationId"`
-	StartTime         string `json:"startTime"`
-	EndTime           string `json:"endTime"`
+	EndTime           int64  `json:"endTime"`
 }
 
-type price struct {
-	ID             string  `json:"id"`
-	TrainType      string  `json:"trainType"`
-	RouteID        string  `json:"routeId"`
-	BasicPriceRate float64 `json:"basicPriceRate"`
-	FirstClassRate float64 `json:"firstClassRate"`
+type routeWrite struct {
+	ID                string   `json:"id"`
+	StartStation      string   `json:"startStation"`
+	EndStation        string   `json:"endStation"`
+	StationList       string   `json:"stationList"`
+	DistanceList      string   `json:"distanceList"`
+	Stations          []string `json:"stations"`
+	Distances         []int    `json:"distances"`
+	StartStationID    string   `json:"startStationId"`
+	TerminalStationID string   `json:"terminalStationId"`
 }
 
-type config struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
+type tripWrite struct {
+	TripID            json.RawMessage `json:"tripId"`
+	TrainTypeID       string          `json:"trainTypeId"`
+	RouteID           string          `json:"routeId"`
+	StartingTime      int64           `json:"startingTime"`
+	StartingStationID string          `json:"startingStationId"`
+	StationsID        string          `json:"stationsId"`
+	TerminalStationID string          `json:"terminalStationId"`
+	EndTime           int64           `json:"endTime"`
+}
+
+type seedCatalog struct {
+	Configs  []configEntity  `json:"config"`
+	Stations []stationEntity `json:"station"`
+	Trains   []trainEntity   `json:"train"`
+	Trips    []tripEntity    `json:"travel"`
+	Routes   []routeEntity   `json:"route"`
+	Prices   []priceEntity   `json:"price"`
+}
+
+type persistRecord struct {
+	Op      string          `json:"op"`
+	Service string          `json:"service"`
+	Key     string          `json:"key,omitempty"`
+	Data    json.RawMessage `json:"data,omitempty"`
+}
+
+type store struct {
+	mu sync.RWMutex
+
+	configs           map[string]configEntity
+	configOrder       []string
+	stations          map[string]stationEntity
+	stationOrder      []string
+	stationByName     map[string]string
+	trains            map[string]trainEntity
+	trainOrder        []string
+	routes            map[string]routeEntity
+	routeOrder        []string
+	prices            map[string]priceEntity
+	priceOrder        []string
+	priceByRouteTrain map[string]string
+	trips             map[string]tripEntity
+	tripOrder         []string
+
+	logFile *os.File
 }
 
 func main() {
-	runtime.GOMAXPROCS(runtime.NumCPU())
-
-	seedResponses()
-
-	listener, err := net.Listen("tcp", listenAddr)
+	dataDir := os.Getenv("TRAIN_TICKET_DATA_DIR")
+	if dataDir == "" {
+		dataDir = ".train-ticket-data"
+	}
+	st, err := openStore(dataDir)
 	if err != nil {
-		log.Fatalf("listen %s: %v", listenAddr, err)
+		log.Fatalf("initialize store: %v", err)
 	}
+	defer st.close()
 
-	errs := make(chan error, 1)
-	go func() {
-		errs <- serve(listener)
-	}()
-
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
-
-	select {
-	case sig := <-signals:
-		log.Printf("received %s, shutting down", sig)
-		_ = listener.Close()
-		select {
-		case <-errs:
-		case <-time.After(3 * time.Second):
-		}
-	case err := <-errs:
-		if err != nil && !errors.Is(err, net.ErrClosed) {
-			log.Fatalf("server error: %v", err)
-		}
+	server := &http.Server{
+		Addr:              listenAddr,
+		Handler:           st,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("serve: %v", err)
 	}
 }
 
-func serve(listener net.Listener) error {
-	workerCount := connectionWorkerCount()
-	connQueue := make(chan net.Conn, workerCount*2)
-	stop := make(chan struct{})
-
-	var workers sync.WaitGroup
-	workers.Add(workerCount)
-	for i := 0; i < workerCount; i++ {
-		go connectionWorker(connQueue, &workers)
+func openStore(dataDir string) (*store, error) {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return nil, err
 	}
-
-	acceptorsN := acceptorCount()
-	acceptErrs := make(chan error, acceptorsN)
-	var acceptors sync.WaitGroup
-	acceptors.Add(acceptorsN)
-	for i := 0; i < acceptorsN; i++ {
-		go acceptWorker(listener, connQueue, stop, acceptErrs, &acceptors)
+	st := newSeededStore()
+	logPath := filepath.Join(dataDir, "events.jsonl")
+	if err := st.replay(logPath); err != nil {
+		return nil, err
 	}
-
-	err := <-acceptErrs
-	close(stop)
-	_ = listener.Close()
-	acceptors.Wait()
-	close(connQueue)
-	workers.Wait()
-	return err
+	file, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	st.logFile = file
+	return st, nil
 }
 
-func acceptorCount() int {
-	return clamp(runtime.NumCPU(), minAcceptors, maxAcceptors)
+func newSeededStore() *store {
+	st := &store{
+		configs:           map[string]configEntity{},
+		stations:          map[string]stationEntity{},
+		stationByName:     map[string]string{},
+		trains:            map[string]trainEntity{},
+		routes:            map[string]routeEntity{},
+		prices:            map[string]priceEntity{},
+		priceByRouteTrain: map[string]string{},
+		trips:             map[string]tripEntity{},
+	}
+	var seed seedCatalog
+	if err := json.Unmarshal([]byte(seedCatalogJSON), &seed); err != nil {
+		panic(err)
+	}
+	for _, item := range seed.Configs {
+		st.upsertConfig(item)
+	}
+	for _, item := range seed.Stations {
+		st.upsertStation(item)
+	}
+	for _, item := range seed.Trains {
+		st.upsertTrain(item)
+	}
+	for _, item := range seed.Routes {
+		st.upsertRoute(item)
+	}
+	for _, item := range seed.Prices {
+		st.upsertPrice(item)
+	}
+	for _, item := range seed.Trips {
+		st.upsertTrip(item)
+	}
+	return st
 }
 
-func connectionWorkerCount() int {
-	return clamp(runtime.NumCPU()*128, minConnectionWorkers, maxConnectionWorkers)
-}
-
-func clamp(n, min, max int) int {
-	if n < min {
-		return min
-	}
-	if n > max {
-		return max
-	}
-	return n
-}
-
-func acceptWorker(listener net.Listener, conns chan<- net.Conn, stop <-chan struct{}, errs chan<- error, wg *sync.WaitGroup) {
-	defer wg.Done()
-	for {
-		conn, err := listener.Accept()
-		if err != nil {
-			errs <- err
-			return
-		}
-		select {
-		case conns <- conn:
-		case <-stop:
-			_ = conn.Close()
-			return
-		}
-	}
-}
-
-func connectionWorker(conns <-chan net.Conn, wg *sync.WaitGroup) {
-	defer wg.Done()
-	for conn := range conns {
-		handleConn(conn)
-	}
-}
-
-func handleConn(conn net.Conn) {
-	defer conn.Close()
-
-	var buf [4096]byte
-	n := 0
-	for {
-		if n == len(buf) {
-			return
-		}
-		read, err := conn.Read(buf[n:])
-		if err != nil {
-			return
-		}
-		scanStart := n - 3
-		if scanStart < 0 {
-			scanStart = 0
-		}
-		n += read
-		if bytes.Index(buf[scanStart:n], headerTerminator) >= 0 {
-			break
-		}
-	}
-
-	if resp, matched := responseForGETOriginTarget(buf[:n]); matched {
-		_, _ = conn.Write(resp)
-		return
-	}
-
-	method, target, ok := parseRequestLine(buf[:n])
-	if !ok {
-		_, _ = conn.Write(notFoundResponse)
-		return
-	}
-	if !isGET(method) {
-		_, _ = conn.Write(methodNotAllowedResponse)
-		return
-	}
-	path := requestPath(target)
-	if resp := responseForPath(path); resp != nil {
-		_, _ = conn.Write(resp)
-		return
-	}
-	_, _ = conn.Write(notFoundResponse)
-}
-
-func responseForGETOriginTarget(req []byte) ([]byte, bool) {
-	if len(req) < len("GET / HTTP/1.1\r\n") || req[0] != 'G' || req[1] != 'E' || req[2] != 'T' || req[3] != ' ' {
-		return nil, false
-	}
-	target := req[4:]
-	if len(target) == 0 || target[0] != '/' {
-		return nil, false
-	}
-	if resp := responseForOriginPathTarget(target); resp != nil {
-		return resp, true
-	}
-	return notFoundResponse, true
-}
-
-func parseRequestLine(req []byte) (method []byte, target []byte, ok bool) {
-	firstSpace := -1
-	for i, b := range req {
-		switch b {
-		case ' ':
-			if firstSpace < 0 {
-				if i == 0 {
-					return nil, nil, false
-				}
-				firstSpace = i
-				continue
-			}
-			if i == firstSpace+1 {
-				return nil, nil, false
-			}
-			return req[:firstSpace], req[firstSpace+1 : i], true
-		case '\r', '\n':
-			return nil, nil, false
-		}
-	}
-	return nil, nil, false
-}
-
-func isGET(method []byte) bool {
-	return len(method) == 3 && method[0] == 'G' && method[1] == 'E' && method[2] == 'T'
-}
-
-func requestPath(target []byte) []byte {
-	if len(target) == 0 {
-		return target
-	}
-	pathStart := 0
-	if target[0] != 'h' {
-		for i, b := range target {
-			if b == '?' {
-				return target[:i]
-			}
-		}
-		return target
-	}
-	if bytes.HasPrefix(target, schemeHTTP) || bytes.HasPrefix(target, schemeHTTPS) {
-		pathStart = len(target)
-		hostStart := len("http://")
-		if target[4] == 's' {
-			hostStart = len("https://")
-		}
-		for i := hostStart; i < len(target); i++ {
-			switch target[i] {
-			case '/':
-				pathStart = i
-				goto pathReady
-			case '?':
-				return target[len(target):]
-			}
-		}
-	}
-pathReady:
-	for i := pathStart; i < len(target); i++ {
-		if target[i] == '?' {
-			return target[pathStart:i]
-		}
-	}
-	return target[pathStart:]
-}
-
-func responseForOriginPathTarget(target []byte) []byte {
-	if len(target) < len("/api/v1/x ") ||
-		target[0] != '/' || target[1] != 'a' || target[2] != 'p' || target[3] != 'i' ||
-		target[4] != '/' || target[5] != 'v' || target[6] != '1' || target[7] != '/' {
+func (st *store) replay(path string) error {
+	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-
-	switch target[8] {
-	case 'c':
-		if targetHasPath(target, pathConfigServiceConfigsString) {
-			return configServiceConfigsResponse
-		}
-		if targetHasPath(target, pathConfigServiceWelcomeString) {
-			return configServiceWelcomeResponse
-		}
-	case 'p':
-		if targetHasPath(target, pathPriceServicePricesString) {
-			return priceServicePricesResponse
-		}
-		if targetHasPath(target, pathPriceServicePricesWelcomeString) {
-			return priceServicePricesWelcomeResponse
-		}
-	case 'r':
-		if targetHasPath(target, pathRouteServiceRoutesString) {
-			return routeServiceRoutesResponse
-		}
-		if targetHasPath(target, pathRouteServiceWelcomeString) {
-			return routeServiceWelcomeResponse
-		}
-	case 's':
-		if targetHasPath(target, pathStationServiceStationsString) {
-			return stationServiceStationsResponse
-		}
-		if targetHasPath(target, pathStationServiceWelcomeString) {
-			return stationServiceWelcomeResponse
-		}
-	case 't':
-		if len(target) <= 11 {
-			return nil
-		}
-		if target[11] == 'i' {
-			if targetHasPath(target, pathTrainServiceTrainsString) {
-				return trainServiceTrainsResponse
-			}
-			if targetHasPath(target, pathTrainServiceTrainsWelcomeString) {
-				return trainServiceTrainsWelcomeResponse
-			}
-		} else if target[11] == 'v' {
-			if targetHasPath(target, pathTravelServiceTripsString) {
-				return travelServiceTripsResponse
-			}
-			if targetHasPath(target, pathTravelServiceWelcomeString) {
-				return travelServiceWelcomeResponse
-			}
-		}
+	if err != nil {
+		return err
 	}
-	return nil
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(strings.TrimSpace(string(line))) == 0 {
+			continue
+		}
+		var event persistRecord
+		if err := json.Unmarshal(line, &event); err != nil {
+			continue
+		}
+		st.applyEvent(event)
+	}
+	return scanner.Err()
 }
 
-func targetHasPath(target []byte, path string) bool {
-	if len(target) <= len(path) || target[len(path)] != ' ' && target[len(path)] != '?' {
-		return false
+func (st *store) close() {
+	if st.logFile != nil {
+		_ = st.logFile.Close()
 	}
-	for i := 0; i < len(path); i++ {
-		if target[i] != path[i] {
-			return false
+}
+
+func (st *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	path := cleanPath(r.URL.Path)
+	switch {
+	case strings.HasPrefix(path, "/api/v1/configservice"):
+		st.handleConfig(w, r, strings.TrimPrefix(path, "/api/v1/configservice"))
+	case strings.HasPrefix(path, "/api/v1/stationservice"):
+		st.handleStation(w, r, strings.TrimPrefix(path, "/api/v1/stationservice"))
+	case strings.HasPrefix(path, "/api/v1/trainservice"):
+		st.handleTrain(w, r, strings.TrimPrefix(path, "/api/v1/trainservice"))
+	case strings.HasPrefix(path, "/api/v1/routeservice"):
+		st.handleRoute(w, r, strings.TrimPrefix(path, "/api/v1/routeservice"))
+	case strings.HasPrefix(path, "/api/v1/priceservice"):
+		st.handlePrice(w, r, strings.TrimPrefix(path, "/api/v1/priceservice"))
+	case strings.HasPrefix(path, "/api/v1/travelservice"):
+		st.handleTravel(w, r, strings.TrimPrefix(path, "/api/v1/travelservice"))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func cleanPath(path string) string {
+	if path == "" {
+		return "/"
+	}
+	if len(path) > 1 && strings.HasSuffix(path, "/") {
+		return strings.TrimRight(path, "/")
+	}
+	return path
+}
+
+func (st *store) handleConfig(w http.ResponseWriter, r *http.Request, path string) {
+	if r.Method == http.MethodGet && path == "/welcome" {
+		writeText(w, "Welcome to [ Config Service ] !")
+		return
+	}
+	if path == "/configs" {
+		switch r.Method {
+		case http.MethodGet:
+			st.mu.RLock()
+			data := make([]configEntity, 0, len(st.configOrder))
+			for _, key := range st.configOrder {
+				if item, ok := st.configs[key]; ok {
+					data = append(data, item)
+				}
+			}
+			st.mu.RUnlock()
+			writeJSON(w, http.StatusOK, 1, "Success", data)
+		case http.MethodPost:
+			var item configEntity
+			if !decodeBody(w, r, &item) {
+				return
+			}
+			if err := st.mutate("config", item.Name, item, func() { st.upsertConfig(item) }); err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusCreated, 1, "Success", item)
+		case http.MethodPut:
+			var item configEntity
+			if !decodeBody(w, r, &item) {
+				return
+			}
+			if err := st.mutate("config", item.Name, item, func() { st.upsertConfig(item) }); err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, 1, "Success", item)
+		default:
+			methodNotAllowed(w, "GET, POST, PUT")
 		}
+		return
+	}
+	if strings.HasPrefix(path, "/configs/") {
+		name := strings.TrimPrefix(path, "/configs/")
+		switch r.Method {
+		case http.MethodGet:
+			st.mu.RLock()
+			item, ok := st.configs[name]
+			st.mu.RUnlock()
+			if !ok {
+				writeJSON(w, http.StatusOK, 0, "Not Found", nil)
+				return
+			}
+			writeJSON(w, http.StatusOK, 1, "Success", item)
+		case http.MethodDelete:
+			if err := st.mutateDelete("config", name, func() { st.deleteConfig(name) }); err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, 1, "Success", nil)
+		default:
+			methodNotAllowed(w, "GET, DELETE")
+		}
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func (st *store) handleStation(w http.ResponseWriter, r *http.Request, path string) {
+	if r.Method == http.MethodGet && path == "/welcome" {
+		writeText(w, "Welcome to [ Station Service ] !")
+		return
+	}
+	if path == "/stations" {
+		switch r.Method {
+		case http.MethodGet:
+			st.mu.RLock()
+			data := make([]stationEntity, 0, len(st.stationOrder))
+			for _, key := range st.stationOrder {
+				if item, ok := st.stations[key]; ok {
+					data = append(data, item)
+				}
+			}
+			st.mu.RUnlock()
+			writeJSON(w, http.StatusOK, 1, "Success", data)
+		case http.MethodPost:
+			var item stationEntity
+			if !decodeBody(w, r, &item) {
+				return
+			}
+			if err := st.mutate("station", item.ID, item, func() { st.upsertStation(item) }); err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusCreated, 1, "Success", item)
+		case http.MethodPut:
+			var item stationEntity
+			if !decodeBody(w, r, &item) {
+				return
+			}
+			if err := st.mutate("station", item.ID, item, func() { st.upsertStation(item) }); err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, 1, "Success", item)
+		case http.MethodDelete:
+			var item stationEntity
+			if !decodeBody(w, r, &item) {
+				return
+			}
+			if err := st.mutateDelete("station", item.ID, func() { st.deleteStation(item.ID) }); err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, 1, "Success", nil)
+		default:
+			methodNotAllowed(w, "GET, POST, PUT, DELETE")
+		}
+		return
+	}
+	if r.Method == http.MethodGet && strings.HasPrefix(path, "/stations/name/") {
+		id := strings.TrimPrefix(path, "/stations/name/")
+		st.mu.RLock()
+		item, ok := st.stations[id]
+		st.mu.RUnlock()
+		if !ok {
+			writeJSON(w, http.StatusOK, 0, "Not Found", nil)
+			return
+		}
+		writeJSON(w, http.StatusOK, 1, "Success", item.Name)
+		return
+	}
+	if r.Method == http.MethodGet && strings.HasPrefix(path, "/stations/id/") {
+		name := strings.TrimPrefix(path, "/stations/id/")
+		st.mu.RLock()
+		id, ok := st.stationByName[name]
+		st.mu.RUnlock()
+		if !ok {
+			writeJSON(w, http.StatusOK, 0, "Not Found", nil)
+			return
+		}
+		writeJSON(w, http.StatusOK, 1, "Success", id)
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func (st *store) handleTrain(w http.ResponseWriter, r *http.Request, path string) {
+	if r.Method == http.MethodGet && path == "/trains/welcome" {
+		writeText(w, "Welcome to [ Train Service ] !")
+		return
+	}
+	if path == "/trains" {
+		switch r.Method {
+		case http.MethodGet:
+			st.mu.RLock()
+			data := make([]trainEntity, 0, len(st.trainOrder))
+			for _, key := range st.trainOrder {
+				if item, ok := st.trains[key]; ok {
+					data = append(data, item)
+				}
+			}
+			st.mu.RUnlock()
+			writeJSON(w, http.StatusOK, 1, "Success", data)
+		case http.MethodPost, http.MethodPut:
+			var item trainEntity
+			if !decodeBody(w, r, &item) {
+				return
+			}
+			if err := st.mutate("train", item.ID, item, func() { st.upsertTrain(item) }); err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, 1, "Success", item)
+		default:
+			methodNotAllowed(w, "GET, POST, PUT")
+		}
+		return
+	}
+	if strings.HasPrefix(path, "/trains/") {
+		id := strings.TrimPrefix(path, "/trains/")
+		switch r.Method {
+		case http.MethodGet:
+			st.mu.RLock()
+			item, ok := st.trains[id]
+			st.mu.RUnlock()
+			if !ok {
+				writeJSON(w, http.StatusOK, 0, "Not Found", nil)
+				return
+			}
+			writeJSON(w, http.StatusOK, 1, "Success", item)
+		case http.MethodDelete:
+			if err := st.mutateDelete("train", id, func() { st.deleteTrain(id) }); err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, 1, "Success", nil)
+		default:
+			methodNotAllowed(w, "GET, DELETE")
+		}
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func (st *store) handleRoute(w http.ResponseWriter, r *http.Request, path string) {
+	if r.Method == http.MethodGet && path == "/welcome" {
+		writeText(w, "Welcome to [ Route Service ] !")
+		return
+	}
+	if path == "/routes" {
+		switch r.Method {
+		case http.MethodGet:
+			st.mu.RLock()
+			data := make([]routeEntity, 0, len(st.routeOrder))
+			for _, key := range st.routeOrder {
+				if item, ok := st.routes[key]; ok {
+					data = append(data, item)
+				}
+			}
+			st.mu.RUnlock()
+			writeJSON(w, http.StatusOK, 1, "Success", data)
+		case http.MethodPost:
+			var input routeWrite
+			if !decodeBody(w, r, &input) {
+				return
+			}
+			item, err := normalizeRoute(input)
+			if err != nil {
+				writeBadRequest(w, err)
+				return
+			}
+			if err := st.mutate("route", item.ID, item, func() { st.upsertRoute(item) }); err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, 1, "Success", item)
+		default:
+			methodNotAllowed(w, "GET, POST")
+		}
+		return
+	}
+	if strings.HasPrefix(path, "/routes/") {
+		parts := strings.Split(strings.TrimPrefix(path, "/routes/"), "/")
+		switch {
+		case r.Method == http.MethodGet && len(parts) == 1:
+			st.mu.RLock()
+			item, ok := st.routes[parts[0]]
+			st.mu.RUnlock()
+			if !ok {
+				writeJSON(w, http.StatusOK, 0, "Not Found", nil)
+				return
+			}
+			writeJSON(w, http.StatusOK, 1, "Success", item)
+		case r.Method == http.MethodDelete && len(parts) == 1:
+			id := parts[0]
+			if err := st.mutateDelete("route", id, func() { st.deleteRoute(id) }); err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, 1, "Success", nil)
+		case r.Method == http.MethodGet && len(parts) == 2:
+			start, terminal := parts[0], parts[1]
+			st.mu.RLock()
+			data := make([]routeEntity, 0)
+			for _, key := range st.routeOrder {
+				item, ok := st.routes[key]
+				if ok && item.StartStationID == start && item.TerminalStationID == terminal {
+					data = append(data, item)
+				}
+			}
+			st.mu.RUnlock()
+			writeJSON(w, http.StatusOK, 1, "Success", data)
+		default:
+			methodNotAllowed(w, "GET, DELETE")
+		}
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func (st *store) handlePrice(w http.ResponseWriter, r *http.Request, path string) {
+	if r.Method == http.MethodGet && path == "/prices/welcome" {
+		writeText(w, "Welcome to [ Price Service ] !")
+		return
+	}
+	if path == "/prices" {
+		switch r.Method {
+		case http.MethodGet:
+			st.mu.RLock()
+			data := make([]priceEntity, 0, len(st.priceOrder))
+			for _, key := range st.priceOrder {
+				if item, ok := st.prices[key]; ok {
+					data = append(data, item)
+				}
+			}
+			st.mu.RUnlock()
+			writeJSON(w, http.StatusOK, 1, "Success", data)
+		case http.MethodPost:
+			var item priceEntity
+			if !decodeBody(w, r, &item) {
+				return
+			}
+			if err := st.mutate("price", item.ID, item, func() { st.upsertPrice(item) }); err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusCreated, 1, "Success", item)
+		case http.MethodPut:
+			var item priceEntity
+			if !decodeBody(w, r, &item) {
+				return
+			}
+			if err := st.mutate("price", item.ID, item, func() { st.upsertPrice(item) }); err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, 1, "Success", item)
+		case http.MethodDelete:
+			var item priceEntity
+			if !decodeBody(w, r, &item) {
+				return
+			}
+			key := item.ID
+			if key == "" {
+				key = priceIndexKey(item.RouteID, item.TrainType)
+			}
+			if err := st.mutateDelete("price", key, func() { st.deletePrice(item) }); err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, 1, "Success", nil)
+		default:
+			methodNotAllowed(w, "GET, POST, PUT, DELETE")
+		}
+		return
+	}
+	if r.Method == http.MethodGet && strings.HasPrefix(path, "/prices/") {
+		parts := strings.Split(strings.TrimPrefix(path, "/prices/"), "/")
+		if len(parts) != 2 {
+			http.NotFound(w, r)
+			return
+		}
+		st.mu.RLock()
+		id, ok := st.priceByRouteTrain[priceIndexKey(parts[0], parts[1])]
+		item, itemOK := st.prices[id]
+		st.mu.RUnlock()
+		if !ok || !itemOK {
+			writeJSON(w, http.StatusOK, 0, "Not Found", nil)
+			return
+		}
+		writeJSON(w, http.StatusOK, 1, "Success", item)
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func (st *store) handleTravel(w http.ResponseWriter, r *http.Request, path string) {
+	if r.Method == http.MethodGet && path == "/welcome" {
+		writeText(w, "Welcome to [ Travel Service ] !")
+		return
+	}
+	if path == "/trips" {
+		switch r.Method {
+		case http.MethodGet:
+			st.mu.RLock()
+			data := make([]tripEntity, 0, len(st.tripOrder))
+			for _, key := range st.tripOrder {
+				if item, ok := st.trips[key]; ok {
+					data = append(data, item)
+				}
+			}
+			st.mu.RUnlock()
+			writeJSON(w, http.StatusOK, 1, "Success", data)
+		case http.MethodPost:
+			item, ok := decodeTrip(w, r)
+			if !ok {
+				return
+			}
+			if err := st.mutate("travel", tripKey(item.TripID), item, func() { st.upsertTrip(item) }); err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusCreated, 1, "Success", item)
+		case http.MethodPut:
+			item, ok := decodeTrip(w, r)
+			if !ok {
+				return
+			}
+			if err := st.mutate("travel", tripKey(item.TripID), item, func() { st.upsertTrip(item) }); err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, 1, "Success", item)
+		default:
+			methodNotAllowed(w, "GET, POST, PUT")
+		}
+		return
+	}
+	if strings.HasPrefix(path, "/trips/") {
+		key := strings.TrimPrefix(path, "/trips/")
+		switch r.Method {
+		case http.MethodGet:
+			st.mu.RLock()
+			item, ok := st.trips[key]
+			st.mu.RUnlock()
+			if !ok {
+				writeJSON(w, http.StatusOK, 0, "Not Found", nil)
+				return
+			}
+			writeJSON(w, http.StatusOK, 1, "Success", item)
+		case http.MethodDelete:
+			if err := st.mutateDelete("travel", key, func() { st.deleteTrip(key) }); err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, 1, "Success", nil)
+		default:
+			methodNotAllowed(w, "GET, DELETE")
+		}
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func decodeBody(w http.ResponseWriter, r *http.Request, target interface{}) bool {
+	defer r.Body.Close()
+	if err := json.NewDecoder(r.Body).Decode(target); err != nil {
+		writeBadRequest(w, err)
+		return false
 	}
 	return true
 }
 
-func responseForPath(path []byte) []byte {
-	switch len(path) {
-	case len(pathTrainServiceTrainsString):
-		switch path[8] {
-		case 't':
-			if path[12] == 'n' {
-				if bytes.Equal(path, pathTrainServiceTrains) {
-					return trainServiceTrainsResponse
-				}
-			} else if bytes.Equal(path, pathTravelServiceTrips) {
-				return travelServiceTripsResponse
-			}
-		case 'r':
-			if bytes.Equal(path, pathRouteServiceRoutes) {
-				return routeServiceRoutesResponse
-			}
-		case 'p':
-			if bytes.Equal(path, pathPriceServicePrices) {
-				return priceServicePricesResponse
-			}
-		}
-	case len(pathRouteServiceWelcomeString):
-		if bytes.Equal(path, pathRouteServiceWelcome) {
-			return routeServiceWelcomeResponse
-		}
-	case len(pathConfigServiceWelcomeString):
-		switch path[8] {
-		case 'c':
-			if path[22] == 'w' {
-				if bytes.Equal(path, pathConfigServiceWelcome) {
-					return configServiceWelcomeResponse
-				}
-			} else if bytes.Equal(path, pathConfigServiceConfigs) {
-				return configServiceConfigsResponse
-			}
-		case 't':
-			if bytes.Equal(path, pathTravelServiceWelcome) {
-				return travelServiceWelcomeResponse
-			}
-		}
-	case len(pathStationServiceWelcomeString):
-		if bytes.Equal(path, pathStationServiceWelcome) {
-			return stationServiceWelcomeResponse
-		}
-	case len(pathStationServiceStationsString):
-		if bytes.Equal(path, pathStationServiceStations) {
-			return stationServiceStationsResponse
-		}
-	case len(pathTrainServiceTrainsWelcomeString):
-		if path[8] == 't' {
-			if bytes.Equal(path, pathTrainServiceTrainsWelcome) {
-				return trainServiceTrainsWelcomeResponse
-			}
-		} else if bytes.Equal(path, pathPriceServicePricesWelcome) {
-			return priceServicePricesWelcomeResponse
-		}
+func decodeTrip(w http.ResponseWriter, r *http.Request) (tripEntity, bool) {
+	var input tripWrite
+	if !decodeBody(w, r, &input) {
+		return tripEntity{}, false
 	}
-	return nil
-}
-
-func seedResponses() {
-	stations := []station{
-		{ID: "shanghai", Name: "Shanghai"},
-		{ID: "suzhou", Name: "Suzhou"},
-		{ID: "nanjing", Name: "Nanjing"},
-		{ID: "beijing", Name: "Beijing"},
-	}
-	trains := []train{
-		{ID: "GaoTieOne", Name: "GaoTieOne", ConfortClass: 120, EconomyClass: 600, AverageSpeed: 250},
-		{ID: "DongCheOne", Name: "DongCheOne", ConfortClass: 100, EconomyClass: 500, AverageSpeed: 200},
-	}
-	routes := []route{
-		{
-			ID:             "route-sh-bj",
-			Stations:       []string{"shanghai", "suzhou", "nanjing", "beijing"},
-			Distances:      []int{0, 84, 301, 1318},
-			StartStationID: "shanghai",
-			EndStationID:   "beijing",
-		},
-		{
-			ID:             "route-bj-sh",
-			Stations:       []string{"beijing", "nanjing", "suzhou", "shanghai"},
-			Distances:      []int{0, 1017, 1234, 1318},
-			StartStationID: "beijing",
-			EndStationID:   "shanghai",
-		},
-	}
-	trips := []trip{
-		{
-			TripID:            "G1234",
-			TrainTypeID:       "GaoTieOne",
-			RouteID:           "route-sh-bj",
-			StartingStationID: "shanghai",
-			TerminalStationID: "beijing",
-			StartTime:         "2026-07-20T08:00:00Z",
-			EndTime:           "2026-07-20T13:10:00Z",
-		},
-		{
-			TripID:            "D5678",
-			TrainTypeID:       "DongCheOne",
-			RouteID:           "route-bj-sh",
-			StartingStationID: "beijing",
-			TerminalStationID: "shanghai",
-			StartTime:         "2026-07-20T09:30:00Z",
-			EndTime:           "2026-07-20T16:05:00Z",
-		},
-	}
-	prices := []price{
-		{ID: "price-g-route-sh-bj", TrainType: "GaoTieOne", RouteID: "route-sh-bj", BasicPriceRate: 0.45, FirstClassRate: 0.80},
-		{ID: "price-d-route-bj-sh", TrainType: "DongCheOne", RouteID: "route-bj-sh", BasicPriceRate: 0.32, FirstClassRate: 0.65},
-	}
-	configs := []config{
-		{Name: "direct_ticket_allocation", Value: "true"},
-		{Name: "seat_inventory_cache", Value: "readonly"},
-	}
-
-	configServiceWelcomeResponse = okResponse(text("Welcome to [ Config Service ]"))
-	stationServiceWelcomeResponse = okResponse(text("Welcome to [ Station Service ]"))
-	trainServiceTrainsWelcomeResponse = okResponse(text("Welcome to [ Train Service ]"))
-	travelServiceWelcomeResponse = okResponse(text("Welcome to [ Travel Service ]"))
-	routeServiceWelcomeResponse = okResponse(text("Welcome to [ Route Service ]"))
-	priceServicePricesWelcomeResponse = okResponse(text("Welcome to [ Price Service ]"))
-	stationServiceStationsResponse = okResponse(jsonResponse(stations))
-	trainServiceTrainsResponse = okResponse(jsonResponse(trains))
-	travelServiceTripsResponse = okResponse(jsonResponse(trips))
-	routeServiceRoutesResponse = okResponse(jsonResponse(routes))
-	priceServicePricesResponse = okResponse(jsonResponse(prices))
-	configServiceConfigsResponse = okResponse(jsonResponse(configs))
-}
-
-func text(s string) response {
-	return response{contentType: "text/plain; charset=utf-8", body: []byte(s)}
-}
-
-func jsonResponse(data interface{}) response {
-	body, err := json.Marshal(envelope{Status: 1, Msg: "Success", Data: data})
+	id, err := parseTripID(input.TripID)
 	if err != nil {
-		panic(err)
+		writeBadRequest(w, err)
+		return tripEntity{}, false
 	}
-	return response{contentType: "application/json; charset=utf-8", body: body}
+	return tripEntity{
+		TripID:            id,
+		TrainTypeID:       input.TrainTypeID,
+		RouteID:           input.RouteID,
+		StartingTime:      input.StartingTime,
+		StartingStationID: input.StartingStationID,
+		StationsID:        input.StationsID,
+		TerminalStationID: input.TerminalStationID,
+		EndTime:           input.EndTime,
+	}, true
 }
 
-var (
-	headerTerminator = []byte("\r\n\r\n")
-	schemeHTTP       = []byte("http://")
-	schemeHTTPS      = []byte("https://")
-
-	pathConfigServiceWelcome      = []byte(pathConfigServiceWelcomeString)
-	pathStationServiceWelcome     = []byte(pathStationServiceWelcomeString)
-	pathTrainServiceTrainsWelcome = []byte(pathTrainServiceTrainsWelcomeString)
-	pathTravelServiceWelcome      = []byte(pathTravelServiceWelcomeString)
-	pathRouteServiceWelcome       = []byte(pathRouteServiceWelcomeString)
-	pathPriceServicePricesWelcome = []byte(pathPriceServicePricesWelcomeString)
-	pathStationServiceStations    = []byte(pathStationServiceStationsString)
-	pathTrainServiceTrains        = []byte(pathTrainServiceTrainsString)
-	pathTravelServiceTrips        = []byte(pathTravelServiceTripsString)
-	pathRouteServiceRoutes        = []byte(pathRouteServiceRoutesString)
-	pathPriceServicePrices        = []byte(pathPriceServicePricesString)
-	pathConfigServiceConfigs      = []byte(pathConfigServiceConfigsString)
-
-	configServiceWelcomeResponse      []byte
-	stationServiceWelcomeResponse     []byte
-	trainServiceTrainsWelcomeResponse []byte
-	travelServiceWelcomeResponse      []byte
-	routeServiceWelcomeResponse       []byte
-	priceServicePricesWelcomeResponse []byte
-	stationServiceStationsResponse    []byte
-	trainServiceTrainsResponse        []byte
-	travelServiceTripsResponse        []byte
-	routeServiceRoutesResponse        []byte
-	priceServicePricesResponse        []byte
-	configServiceConfigsResponse      []byte
-
-	notFoundResponse         = fullResponse("404 Not Found", "text/plain; charset=utf-8", []byte("404 page not found\n"), "")
-	methodNotAllowedResponse = fullResponse("405 Method Not Allowed", "text/plain; charset=utf-8", []byte("method not allowed\n"), "Allow: GET\r\n")
-)
-
-const (
-	pathConfigServiceWelcomeString      = "/api/v1/configservice/welcome"
-	pathStationServiceWelcomeString     = "/api/v1/stationservice/welcome"
-	pathTrainServiceTrainsWelcomeString = "/api/v1/trainservice/trains/welcome"
-	pathTravelServiceWelcomeString      = "/api/v1/travelservice/welcome"
-	pathRouteServiceWelcomeString       = "/api/v1/routeservice/welcome"
-	pathPriceServicePricesWelcomeString = "/api/v1/priceservice/prices/welcome"
-	pathStationServiceStationsString    = "/api/v1/stationservice/stations"
-	pathTrainServiceTrainsString        = "/api/v1/trainservice/trains"
-	pathTravelServiceTripsString        = "/api/v1/travelservice/trips"
-	pathRouteServiceRoutesString        = "/api/v1/routeservice/routes"
-	pathPriceServicePricesString        = "/api/v1/priceservice/prices"
-	pathConfigServiceConfigsString      = "/api/v1/configservice/configs"
-)
-
-func okResponse(resp response) []byte {
-	return fullResponse("200 OK", resp.contentType, resp.body, "")
-}
-
-func fullResponse(status string, contentType string, body []byte, extraHeaders string) []byte {
-	header := "HTTP/1.1 " + status + "\r\n" +
-		"Content-Type: " + contentType + "\r\n" +
-		"Cache-Control: public, max-age=3600, immutable\r\n" +
-		"Content-Length: " + stringInt(len(body)) + "\r\n" +
-		extraHeaders +
-		"Connection: close\r\n\r\n"
-	resp := make([]byte, 0, len(header)+len(body))
-	resp = append(resp, header...)
-	resp = append(resp, body...)
-	return resp
-}
-
-func stringInt(n int) string {
-	if n == 0 {
-		return "0"
+func parseTripID(raw json.RawMessage) (tripID, error) {
+	var compact string
+	if err := json.Unmarshal(raw, &compact); err == nil {
+		if len(compact) < 2 {
+			return tripID{}, fmt.Errorf("invalid tripId %q", compact)
+		}
+		return tripID{Type: compact[:1], Number: compact[1:]}, nil
 	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
+	var id tripID
+	if err := json.Unmarshal(raw, &id); err != nil {
+		return tripID{}, err
 	}
-	return string(buf[i:])
+	if id.Type == "" || id.Number == "" {
+		return tripID{}, errors.New("tripId requires type and number")
+	}
+	return id, nil
 }
+
+func normalizeRoute(input routeWrite) (routeEntity, error) {
+	stations := input.Stations
+	if input.StationList != "" {
+		stations = splitCSV(input.StationList)
+	}
+	distances := input.Distances
+	if input.DistanceList != "" {
+		parsed, err := parseIntCSV(input.DistanceList)
+		if err != nil {
+			return routeEntity{}, err
+		}
+		distances = parsed
+	}
+	start := firstNonEmpty(input.StartStation, input.StartStationID)
+	terminal := firstNonEmpty(input.EndStation, input.TerminalStationID)
+	if start == "" && len(stations) > 0 {
+		start = stations[0]
+	}
+	if terminal == "" && len(stations) > 0 {
+		terminal = stations[len(stations)-1]
+	}
+	if input.ID == "" {
+		return routeEntity{}, errors.New("route id is required")
+	}
+	if len(stations) != len(distances) {
+		return routeEntity{}, errors.New("route station and distance counts differ")
+	}
+	return routeEntity{
+		ID:                input.ID,
+		Stations:          stations,
+		Distances:         distances,
+		StartStationID:    start,
+		TerminalStationID: terminal,
+	}, nil
+}
+
+func splitCSV(value string) []string {
+	raw := strings.Split(value, ",")
+	out := make([]string, 0, len(raw))
+	for _, part := range raw {
+		out = append(out, strings.TrimSpace(part))
+	}
+	return out
+}
+
+func parseIntCSV(value string) ([]int, error) {
+	raw := strings.Split(value, ",")
+	out := make([]int, 0, len(raw))
+	for _, part := range raw {
+		n, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func (st *store) mutate(service, key string, value interface{}, apply func()) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	event, err := json.Marshal(persistRecord{Op: "upsert", Service: service, Key: key, Data: data})
+	if err != nil {
+		return err
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	apply()
+	return st.appendLocked(event)
+}
+
+func (st *store) mutateDelete(service, key string, apply func()) error {
+	event, err := json.Marshal(persistRecord{Op: "delete", Service: service, Key: key})
+	if err != nil {
+		return err
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	apply()
+	return st.appendLocked(event)
+}
+
+func (st *store) appendLocked(event []byte) error {
+	if st.logFile == nil {
+		return nil
+	}
+	event = append(event, '\n')
+	if _, err := st.logFile.Write(event); err != nil {
+		return err
+	}
+	return st.logFile.Sync()
+}
+
+func (st *store) applyEvent(event persistRecord) {
+	switch event.Service {
+	case "config":
+		if event.Op == "delete" {
+			st.deleteConfig(event.Key)
+			return
+		}
+		var item configEntity
+		if json.Unmarshal(event.Data, &item) == nil {
+			st.upsertConfig(item)
+		}
+	case "station":
+		if event.Op == "delete" {
+			st.deleteStation(event.Key)
+			return
+		}
+		var item stationEntity
+		if json.Unmarshal(event.Data, &item) == nil {
+			st.upsertStation(item)
+		}
+	case "train":
+		if event.Op == "delete" {
+			st.deleteTrain(event.Key)
+			return
+		}
+		var item trainEntity
+		if json.Unmarshal(event.Data, &item) == nil {
+			st.upsertTrain(item)
+		}
+	case "route":
+		if event.Op == "delete" {
+			st.deleteRoute(event.Key)
+			return
+		}
+		var item routeEntity
+		if json.Unmarshal(event.Data, &item) == nil {
+			st.upsertRoute(item)
+		}
+	case "price":
+		if event.Op == "delete" {
+			st.deletePriceByKey(event.Key)
+			return
+		}
+		var item priceEntity
+		if json.Unmarshal(event.Data, &item) == nil {
+			st.upsertPrice(item)
+		}
+	case "travel":
+		if event.Op == "delete" {
+			st.deleteTrip(event.Key)
+			return
+		}
+		var item tripEntity
+		if json.Unmarshal(event.Data, &item) == nil {
+			st.upsertTrip(item)
+		}
+	}
+}
+
+func (st *store) upsertConfig(item configEntity) {
+	if _, exists := st.configs[item.Name]; !exists {
+		st.configOrder = append(st.configOrder, item.Name)
+	}
+	st.configs[item.Name] = item
+}
+
+func (st *store) deleteConfig(name string) {
+	delete(st.configs, name)
+	st.configOrder = removeKey(st.configOrder, name)
+}
+
+func (st *store) upsertStation(item stationEntity) {
+	if old, exists := st.stations[item.ID]; exists {
+		delete(st.stationByName, old.Name)
+	} else {
+		st.stationOrder = append(st.stationOrder, item.ID)
+	}
+	st.stations[item.ID] = item
+	st.stationByName[item.Name] = item.ID
+}
+
+func (st *store) deleteStation(id string) {
+	if old, ok := st.stations[id]; ok {
+		delete(st.stationByName, old.Name)
+	}
+	delete(st.stations, id)
+	st.stationOrder = removeKey(st.stationOrder, id)
+}
+
+func (st *store) upsertTrain(item trainEntity) {
+	if _, exists := st.trains[item.ID]; !exists {
+		st.trainOrder = append(st.trainOrder, item.ID)
+	}
+	st.trains[item.ID] = item
+}
+
+func (st *store) deleteTrain(id string) {
+	delete(st.trains, id)
+	st.trainOrder = removeKey(st.trainOrder, id)
+}
+
+func (st *store) upsertRoute(item routeEntity) {
+	if _, exists := st.routes[item.ID]; !exists {
+		st.routeOrder = append(st.routeOrder, item.ID)
+	}
+	st.routes[item.ID] = item
+}
+
+func (st *store) deleteRoute(id string) {
+	delete(st.routes, id)
+	st.routeOrder = removeKey(st.routeOrder, id)
+}
+
+func (st *store) upsertPrice(item priceEntity) {
+	if old, exists := st.prices[item.ID]; exists {
+		delete(st.priceByRouteTrain, priceIndexKey(old.RouteID, old.TrainType))
+	} else {
+		st.priceOrder = append(st.priceOrder, item.ID)
+	}
+	st.prices[item.ID] = item
+	st.priceByRouteTrain[priceIndexKey(item.RouteID, item.TrainType)] = item.ID
+}
+
+func (st *store) deletePrice(item priceEntity) {
+	if item.ID != "" {
+		st.deletePriceByKey(item.ID)
+		return
+	}
+	if id, ok := st.priceByRouteTrain[priceIndexKey(item.RouteID, item.TrainType)]; ok {
+		st.deletePriceByKey(id)
+	}
+}
+
+func (st *store) deletePriceByKey(key string) {
+	if old, ok := st.prices[key]; ok {
+		delete(st.priceByRouteTrain, priceIndexKey(old.RouteID, old.TrainType))
+		delete(st.prices, key)
+		st.priceOrder = removeKey(st.priceOrder, key)
+		return
+	}
+	if id, ok := st.priceByRouteTrain[key]; ok {
+		st.deletePriceByKey(id)
+	}
+}
+
+func (st *store) upsertTrip(item tripEntity) {
+	key := tripKey(item.TripID)
+	if _, exists := st.trips[key]; !exists {
+		st.tripOrder = append(st.tripOrder, key)
+	}
+	st.trips[key] = item
+}
+
+func (st *store) deleteTrip(key string) {
+	delete(st.trips, key)
+	st.tripOrder = removeKey(st.tripOrder, key)
+}
+
+func tripKey(id tripID) string {
+	return id.Type + id.Number
+}
+
+func priceIndexKey(routeID, trainType string) string {
+	return routeID + "\x00" + trainType
+}
+
+func removeKey(keys []string, key string) []string {
+	for i, value := range keys {
+		if value == key {
+			copy(keys[i:], keys[i+1:])
+			return keys[:len(keys)-1]
+		}
+	}
+	return keys
+}
+
+func writeText(w http.ResponseWriter, body string) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(body))
+}
+
+func writeJSON(w http.ResponseWriter, statusCode int, appStatus int, msg string, data interface{}) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(statusCode)
+	_ = json.NewEncoder(w).Encode(envelope{Status: appStatus, Msg: msg, Data: data})
+}
+
+func writeBadRequest(w http.ResponseWriter, err error) {
+	writeJSON(w, http.StatusBadRequest, 0, err.Error(), nil)
+}
+
+func writeError(w http.ResponseWriter, err error) {
+	writeJSON(w, http.StatusInternalServerError, 0, err.Error(), nil)
+}
+
+func methodNotAllowed(w http.ResponseWriter, allow string) {
+	w.Header().Set("Allow", allow)
+	writeJSON(w, http.StatusMethodNotAllowed, 0, "Method Not Allowed", nil)
+}
+
+const seedCatalogJSON = `{
+  "config": [
+    {"name": "DirectTicketAllocationProportion", "value": "0.5", "description": "Allocation Proportion Of The Direct Ticket - From Start To End"}
+  ],
+  "station": [
+    {"id": "beijing", "name": "Bei Jing", "stayTime": 10},
+    {"id": "hangzhou", "name": "Hang Zhou", "stayTime": 9},
+    {"id": "jiaxingnan", "name": "Jia Xing Nan", "stayTime": 2},
+    {"id": "jinan", "name": "Ji Nan", "stayTime": 5},
+    {"id": "nanjing", "name": "Nan Jing", "stayTime": 8},
+    {"id": "shanghai", "name": "Shang Hai", "stayTime": 10},
+    {"id": "shanghaihongqiao", "name": "Shang Hai Hong Qiao", "stayTime": 10},
+    {"id": "shijiazhuang", "name": "Shi Jia Zhuang", "stayTime": 8},
+    {"id": "suzhou", "name": "Su Zhou", "stayTime": 3},
+    {"id": "taiyuan", "name": "Tai Yuan", "stayTime": 5},
+    {"id": "wuxi", "name": "Wu Xi", "stayTime": 3},
+    {"id": "xuzhou", "name": "Xu Zhou", "stayTime": 7},
+    {"id": "zhenjiang", "name": "Zhen Jiang", "stayTime": 2}
+  ],
+  "train": [
+    {"id": "TeKuai", "economyClass": 2147483647, "confortClass": 2147483647, "averageSpeed": 120},
+    {"id": "ZhiDa", "economyClass": 2147483647, "confortClass": 2147483647, "averageSpeed": 120},
+    {"id": "DongCheOne", "economyClass": 2147483647, "confortClass": 2147483647, "averageSpeed": 180},
+    {"id": "GaoTieTwo", "economyClass": 2147483647, "confortClass": 2147483647, "averageSpeed": 200},
+    {"id": "GaoTieOne", "economyClass": 2147483647, "confortClass": 2147483647, "averageSpeed": 250},
+    {"id": "KuaiSu", "economyClass": 2147483647, "confortClass": 2147483647, "averageSpeed": 90}
+  ],
+  "travel": [
+    {"tripId": {"type": "G", "number": "1234"}, "trainTypeId": "GaoTieOne", "routeId": "92708982-77af-4318-be25-57ccb0ff69ad", "startingTime": 1367629200000, "startingStationId": "shanghai", "stationsId": "suzhou", "terminalStationId": "taiyuan", "endTime": 1367653912000},
+    {"tripId": {"type": "G", "number": "1237"}, "trainTypeId": "GaoTieTwo", "routeId": "084837bb-53c8-4438-87c8-0321a4d09917", "startingTime": 1367625600000, "startingStationId": "shanghai", "stationsId": "suzhou", "terminalStationId": "taiyuan", "endTime": 1367659312000},
+    {"tripId": {"type": "G", "number": "1235"}, "trainTypeId": "GaoTieOne", "routeId": "aefcef3f-3f42-46e8-afd7-6cb2a928bd3d", "startingTime": 1367640000000, "startingStationId": "shanghai", "stationsId": "suzhou", "terminalStationId": "taiyuan", "endTime": 1367661112000},
+    {"tripId": {"type": "D", "number": "1345"}, "trainTypeId": "DongCheOne", "routeId": "f3d4d4ef-693b-4456-8eed-59c0d717dd08", "startingTime": 1367622000000, "startingStationId": "shanghai", "stationsId": "suzhou", "terminalStationId": "taiyuan", "endTime": 1367668792000},
+    {"tripId": {"type": "G", "number": "1236"}, "trainTypeId": "GaoTieOne", "routeId": "a3f256c1-0e43-4f7d-9c21-121bf258101f", "startingTime": 1367647200000, "startingStationId": "shanghai", "stationsId": "suzhou", "terminalStationId": "taiyuan", "endTime": 1367671912000}
+  ],
+  "route": [
+    {"id": "92708982-77af-4318-be25-57ccb0ff69ad", "stations": ["nanjing", "zhenjiang", "wuxi", "suzhou", "shanghai"], "distances": [0, 100, 150, 200, 250], "startStationId": "nanjing", "terminalStationId": "shanghai"},
+    {"id": "20eb7122-3a11-423f-b10a-be0dc5bce7db", "stations": ["shanghai", "taiyuan"], "distances": [0, 1300], "startStationId": "shanghai", "terminalStationId": "taiyuan"},
+    {"id": "1367db1f-461e-4ab7-87ad-2bcc05fd9cb7", "stations": ["shanghaihongqiao", "jiaxingnan", "hangzhou"], "distances": [0, 150, 300], "startStationId": "shanghaihongqiao", "terminalStationId": "hangzhou"},
+    {"id": "a3f256c1-0e43-4f7d-9c21-121bf258101f", "stations": ["nanjing", "suzhou", "shanghai"], "distances": [0, 200, 250], "startStationId": "nanjing", "terminalStationId": "shanghai"},
+    {"id": "aefcef3f-3f42-46e8-afd7-6cb2a928bd3d", "stations": ["nanjing", "shanghai"], "distances": [0, 250], "startStationId": "nanjing", "terminalStationId": "shanghai"},
+    {"id": "d693a2c5-ef87-4a3c-bef8-600b43f62c68", "stations": ["taiyuan", "shijiazhuang", "nanjing", "shanghai"], "distances": [0, 300, 950, 1300], "startStationId": "taiyuan", "terminalStationId": "shanghai"},
+    {"id": "0b23bd3e-876a-4af3-b920-c50a90c90b04", "stations": ["shanghai", "nanjing", "shijiazhuang", "taiyuan"], "distances": [0, 350, 1000, 1300], "startStationId": "shanghai", "terminalStationId": "taiyuan"},
+    {"id": "9fc9c261-3263-4bfa-82f8-bb44e06b2f52", "stations": ["nanjing", "xuzhou", "jinan", "beijing"], "distances": [0, 500, 700, 1200], "startStationId": "nanjing", "terminalStationId": "beijing"},
+    {"id": "084837bb-53c8-4438-87c8-0321a4d09917", "stations": ["suzhou", "shanghai"], "distances": [0, 50], "startStationId": "suzhou", "terminalStationId": "shanghai"},
+    {"id": "f3d4d4ef-693b-4456-8eed-59c0d717dd08", "stations": ["shanghai", "suzhou"], "distances": [0, 50], "startStationId": "shanghai", "terminalStationId": "suzhou"}
+  ],
+  "price": [
+		{"id": "0eb474c9-f8be-4119-8681-eb538a404a6a", "trainType": "KuaiSu", "routeId": "1367db1f-461e-4ab7-87ad-2bcc05fd9cb7", "basicPriceRate": 0.2, "firstClassPriceRate": 1.0},
+    {"id": "dd0e572e-7443-420c-8280-7d8215636069", "trainType": "TeKuai", "routeId": "20eb7122-3a11-423f-b10a-be0dc5bce7db", "basicPriceRate": 0.3, "firstClassPriceRate": 1.0},
+    {"id": "8b059dc5-01a2-4f8f-8f94-6c886b38bb34", "trainType": "ZhiDa", "routeId": "d693a2c5-ef87-4a3c-bef8-600b43f62c68", "basicPriceRate": 0.32, "firstClassPriceRate": 1.0},
+    {"id": "8fb01829-393f-4af4-9e96-f72866f94d14", "trainType": "ZhiDa", "routeId": "9fc9c261-3263-4bfa-82f8-bb44e06b2f52", "basicPriceRate": 0.35, "firstClassPriceRate": 1.0},
+    {"id": "b90a6ad7-ffad-4624-9655-48e9e185fa6c", "trainType": "ZhiDa", "routeId": "0b23bd3e-876a-4af3-b920-c50a90c90b04", "basicPriceRate": 0.35, "firstClassPriceRate": 1.0},
+    {"id": "6d20b8cb-039c-474c-ae25-b6177ea41152", "trainType": "GaoTieOne", "routeId": "92708982-77af-4318-be25-57ccb0ff69ad", "basicPriceRate": 0.38, "firstClassPriceRate": 1.0},
+    {"id": "d5c4523a-827c-468c-95be-e9024a40572e", "trainType": "DongCheOne", "routeId": "f3d4d4ef-693b-4456-8eed-59c0d717dd08", "basicPriceRate": 0.45, "firstClassPriceRate": 1.0},
+    {"id": "c5679b7e-4a54-4f52-9939-1ae86ba16fa7", "trainType": "GaoTieOne", "routeId": "aefcef3f-3f42-46e8-afd7-6cb2a928bd3d", "basicPriceRate": 0.5, "firstClassPriceRate": 1.0},
+    {"id": "7de18cf8-bb17-4bb2-aeb4-85d8176d3a93", "trainType": "GaoTieTwo", "routeId": "084837bb-53c8-4438-87c8-0321a4d09917", "basicPriceRate": 0.6, "firstClassPriceRate": 1.0},
+    {"id": "719287d6-d3e7-4b54-9a92-71d039748b22", "trainType": "GaoTieOne", "routeId": "a3f256c1-0e43-4f7d-9c21-121bf258101f", "basicPriceRate": 0.7, "firstClassPriceRate": 1.0}
+  ]
+}`
