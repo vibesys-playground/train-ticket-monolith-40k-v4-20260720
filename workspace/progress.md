@@ -228,3 +228,26 @@ Reviewed the candidate as-is without modifying source files. The implementation 
 ### Feedback
 
 
+## Round 2 — Framework accuracy gate (attempt 1)
+- **verdict**: pass
+- **command**: `./accuracy_checker/run.sh`
+
+### Output
+{
+  "valid": true,
+  "checks": 298,
+  "random_cases": 5,
+  "namespace_hash": "2f3c9d93194f825bd1a27eeef19e474f4360d609f71d4bd28728be9c272bd2d2",
+  "properties": {
+    "exact_seed_catalog": true,
+    "strict_entity_schemas": true,
+    "read_your_write": true,
+    "updates_visible": true,
+    "deletes_visible": true,
+    "cross_entity_graph": true,
+    "crash_recovery": true,
+    "persistent_http": true
+  },
+  "seed_sha256": "b05ab981a625a2e3cfa658e64b4a308c1380be479a16e21492fd0ab366d8338e"
+}
+
