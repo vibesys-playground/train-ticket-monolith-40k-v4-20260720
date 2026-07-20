@@ -610,3 +610,26 @@ I reviewed the implementation as-is without modifying source files. Static inspe
 ### Feedback
 
 
+## Round 4 — Framework accuracy gate (attempt 1)
+- **verdict**: pass
+- **command**: `./accuracy_checker/run.sh`
+
+### Output
+{
+  "valid": true,
+  "checks": 298,
+  "random_cases": 5,
+  "namespace_hash": "5054b9b7bf3d4309b37341c14dc11abc6a0fedc79ea796b2440907ab195ca90c",
+  "properties": {
+    "exact_seed_catalog": true,
+    "strict_entity_schemas": true,
+    "read_your_write": true,
+    "updates_visible": true,
+    "deletes_visible": true,
+    "cross_entity_graph": true,
+    "crash_recovery": true,
+    "persistent_http": true
+  },
+  "seed_sha256": "3301122a1fc25d7f68cb7b456f2fbb209df996b31ba89c804c2c9bca00ec5bce"
+}
+
