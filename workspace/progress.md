@@ -387,3 +387,41 @@ __VIBESYS_FRAMEWORK_BENCHMARK_JSON_END__
 [stderr] target=price protocol=http address=http://localhost:18080 session_policy=new_per_request
 [stderr] target=config protocol=http address=http://localhost:18080 session_policy=new_per_request
 
+## Round 2 — Orchestrator (pre-round)
+- **need_profile**: False
+- **profile_focus**: 
+- **reasoning**: A recent valid benchmark/profile after the retained connection-handling change is still applicable: p99 is about 10 ms with zero errors, and it identifies uniform new-per-request TCP/HTTP protocol time plus small load-generator queue wait rather than an endpoint-specific bottleneck. No subsequent candidate changes invalidate that evidence, so the next planning step can proceed from the existing measurements and code inspection.
+
+## Round 2 Plan
+
+Active Major: **M3 HTTP parse/routing fast path tightening**.
+
+Task: in `cmd/candidate/main.go`, replace the hot-path read loop that waits for `\r\n\r\n` with a generic request-line dispatch path: read only until the method, target, and following space are available, route origin-form `GET` requests directly through the existing fixed-path response table, and keep the existing fallback behavior for non-GET methods, absolute-form targets, query strings, malformed request lines, unknown paths, 404, and 405 responses. This must be a real HTTP request-line parser for the contracted API, not a benchmark sequence or client identity shortcut.
+
+Pass criteria: `./run.sh` starts one candidate process on `127.0.0.1:18080`; `./accuracy_checker/run.sh` passes all 17 checks; `./benchmark/run.sh --output-json <workspace-json>` completes with `valid=true`, zero failed requests, and end-to-end `requests_per_second` as the primary metric. The implementation must preserve the route/status/body contract in `CANDIDATE_CONTRACT.md`, including unknown route 404 and non-GET 405 behavior, and must not add benchmark-sequence, request-order, rate, or client-identity special-casing in `cmd/candidate/main.go`. The implementer must append a progress entry with primary value, p95/p99 latency, protocol-time p99, queue-wait p99, and whether the request-line dispatch improved or regressed p99 versus the recent about-10 ms baseline.
+
+Reasoning: M1 is now done and M2's direct-acceptor change solved the warmup instability. The remaining measured tail is tightly clustered across endpoints and dominated by the uniform new-per-request HTTP/TCP path, while the current implementation still reads through the complete header terminator before routing fixed GET paths. A request-line-only parser is the next narrow M3 slice because it attacks protocol-time p99 without changing data state, response JSON, or deployment shape.
+## Round 2 — Orchestrator (plan)
+- **reasoning**: M1 is done and M2's direct-acceptor change solved the warmup instability. The remaining measured tail is tightly clustered across endpoints and dominated by the uniform new-per-request HTTP/TCP path, while the current implementation still reads through the complete header terminator before routing fixed GET paths. A request-line-only parser is the next narrow M3 slice because it attacks protocol-time p99 without changing data state, response JSON, or deployment shape.
+
+### Task
+Active Major: M3 HTTP parse/routing fast path tightening. In `cmd/candidate/main.go`, replace the hot-path read loop that waits for `\r\n\r\n` with a generic request-line dispatch path: read only until the method, target, and following space are available, route origin-form `GET` requests directly through the existing fixed-path response table, and keep the existing fallback behavior for non-GET methods, absolute-form targets, query strings, malformed request lines, unknown paths, 404, and 405 responses. This must be a real HTTP request-line parser for the contracted API, not a benchmark sequence or client identity shortcut.
+
+### Pass criteria
+`./run.sh` starts one candidate process on `127.0.0.1:18080`; `./accuracy_checker/run.sh` passes all 17 checks; `./benchmark/run.sh --output-json <workspace-json>` completes with `valid=true`, zero failed requests, and end-to-end `requests_per_second` as the primary metric. The implementation must preserve the route/status/body contract in `CANDIDATE_CONTRACT.md`, including unknown route 404 and non-GET 405 behavior, and must not add benchmark-sequence, request-order, rate, or client-identity special-casing in `cmd/candidate/main.go`. The implementer must append a progress entry with primary value, p95/p99 latency, protocol-time p99, queue-wait p99, and whether the request-line dispatch improved or regressed p99 versus the recent about-10 ms baseline.
+
+## Round 4 — Implementer request-line dispatch
+
+- Retained change in `cmd/candidate/main.go`: replaced the hot-path read loop that waited for `\r\n\r\n` with a request-line parser that stops after the method, target, and following space are available, then dispatches `GET` origin-form targets without query strings directly through the fixed path response table.
+- Fallback semantics were preserved: non-GET returns 405, absolute-form known targets route through the existing path extraction fallback, query-string known targets still route after query stripping, unknown routes return 404, and malformed request lines return 404. Manual checks covered query 200, absolute-form 200, unknown 404, POST 405, and malformed-line 404.
+- Accuracy checker: passed 17/17 with `./accuracy_checker/run.sh` after the retained candidate change.
+- Final benchmark JSON: `round4-request-line-dispatch-benchmark.json`; `valid=true`, `failed_requests=0`, `primary_value=39975.88448372378` requests/s (`vibesys_score` same).
+- Final latency: end-to-end p95 `26.272087449999997 ms`, p99 `35.87865720000007 ms`; protocol-time p99 `30.159581350000007 ms`; queue-wait p99 `10.776540250000002 ms`; scheduler-lag p99 `4.82156341 ms`.
+- Hottest operation by end-to-end p99 was `travel_welcome` at `36.36970680000001 ms`; operation tails remained tightly clustered, so the dominant tail mechanism is still uniform `new_per_request` HTTP/TCP protocol time rather than endpoint-specific response generation.
+- Request-line dispatch regressed p99 versus the recent about-10 ms baseline in this environment. A clean repeat also completed with zero failures (`round4-request-line-dispatch-benchmark-repeat.json`, primary `39955.39281256585`, p99 `36.90811904000002 ms`, protocol p99 `31.466345840000006 ms`, queue-wait p99 `10.765888700000003 ms`), confirming the regression was not a one-off failed run.
+## Round 2 — Implementer (attempt 1)
+- **expected_behavior**: ./run.sh starts the candidate on 127.0.0.1:18080. Contracted GET routes return their existing 200 responses, known query-string and absolute-form targets still resolve correctly, unknown routes return 404, non-GET methods return 405, malformed request lines return 404, and the benchmark completes with valid=true and zero failed requests.
+
+### Summary
+Implemented request-line dispatch in cmd/candidate/main.go: the raw TCP handler now reads only until the method, target, and following space are available, dispatches origin-form GET targets without query strings through the fixed response table, and preserves fallback semantics for query strings, absolute-form targets, non-GET 405, unknown 404, and malformed-line 404. Verified go test ./..., ./accuracy_checker/run.sh passed 17/17, and ./benchmark/run.sh produced round4-request-line-dispatch-benchmark.json with valid=true, failed_requests=0, primary_value=39975.88448372378 rps, p95=26.272087449999997 ms, p99=35.87865720000007 ms, protocol p99=30.159581350000007 ms, queue-wait p99=10.776540250000002 ms. Appended the required progress entry noting this p99 regressed versus the recent about-10 ms baseline.
+
