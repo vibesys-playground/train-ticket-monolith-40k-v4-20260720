@@ -790,3 +790,26 @@ Reviewed the candidate as-is and did not modify source files. Static inspection 
 ### Feedback
 
 
+## Round 5 — Framework accuracy gate (attempt 1)
+- **verdict**: pass
+- **command**: `./accuracy_checker/run.sh`
+
+### Output
+{
+  "valid": true,
+  "checks": 200,
+  "random_cases": 3,
+  "namespace_hash": "06a43e6c1f2334c9efee1715c64ab6012ff4475f6d1e3c93e275005f43521869",
+  "properties": {
+    "exact_seed_catalog": true,
+    "strict_entity_schemas": true,
+    "read_your_write": true,
+    "updates_visible": true,
+    "deletes_visible": true,
+    "cross_entity_graph": true,
+    "crash_recovery": true,
+    "persistent_http": true
+  },
+  "seed_sha256": "c589153bb83846a8f812bb7143e69aa3f0fe2961ad08dd1a125c398a6228f7b9"
+}
+
